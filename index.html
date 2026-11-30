@@ -3159,6 +3159,93 @@ async function pdfThumbApply(foto, imgEl, maxSide) {
     imgEl.src = foto._thumb; imgEl.style.transform = '';
   } catch {}
 }
+/* Detección automática de bordes del documento (Fase 2): propone las 4 esquinas del recorte
+   sobre la imagen YA ROTADA (la misma base que muestra el editor), analizando una copia
+   reducida (lado máx. 400 px) para que sea instantánea en el celular. Técnica, con JS propio
+   y sin librerías: grises → suavizado por caja → bordes por gradiente (Sobel) con umbral
+   adaptativo (percentil 98) → casco convexo de los píxeles de borde → simplificación a 4
+   vértices quitando el de menor área de triángulo. Solo PROPONE: el editor la muestra y
+   Kevin la ajusta o la descarta; si la confianza no alcanza, devuelve null y el editor abre
+   con la foto entera, como siempre. Criterios de aceptación: bordes con contraste (p98 ≥ 50),
+   área del cuadrilátero entre el 15 % y el 95 % de la foto, ajuste al casco ≥ 70 %, lados
+   ≥ 10 % del lado correspondiente, ángulos entre 25° y 155°, y apoyo de borde real a lo
+   largo del perímetro (≥ 45 % en total y ≥ 22 % por lado). Funciona mejor cuando la hoja
+   contrasta con el fondo; con fondo parecido o desorden puede no detectar nada. */
+function pdfDetectCrop(srcCv) {
+  try {
+    const MAXL = 400, esc = Math.min(1, MAXL / Math.max(srcCv.width, srcCv.height));
+    const W = Math.max(8, Math.round(srcCv.width * esc)), H = Math.max(8, Math.round(srcCv.height * esc));
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const cx = cv.getContext('2d', { willReadFrequently:true }); cx.drawImage(srcCv, 0, 0, W, H);
+    const data = cx.getImageData(0, 0, W, H).data;
+    let g = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) g[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+    const blur = (src) => {
+      const tmp = new Float32Array(W * H), out = new Float32Array(W * H), R = 2, N = 2 * R + 1;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let k = -R; k <= R; k++) s += src[y * W + Math.min(W - 1, Math.max(0, x + k))]; tmp[y * W + x] = s / N; }
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let k = -R; k <= R; k++) s += tmp[Math.min(H - 1, Math.max(0, y + k)) * W + x]; out[y * W + x] = s / N; }
+      return out;
+    };
+    g = blur(blur(g));
+    const mag = new Float32Array(W * H), hist = new Uint32Array(512);
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x;
+      const gx = -g[i - W - 1] - 2 * g[i - 1] - g[i + W - 1] + g[i - W + 1] + 2 * g[i + 1] + g[i + W + 1];
+      const gy = -g[i - W - 1] - 2 * g[i - W] - g[i - W + 1] + g[i + W - 1] + 2 * g[i + W] + g[i + W + 1];
+      const m = Math.abs(gx) + Math.abs(gy); mag[i] = m; hist[Math.min(511, m | 0)]++;
+    }
+    const total = W * H; let acum = 0, p98 = 0;
+    for (let v = 0; v < 512; v++) { acum += hist[v]; if (acum >= total * 0.98) { p98 = v; break; } }
+    if (p98 < 50) return null;
+    const umbral = Math.max(30, p98 * 0.45);
+    const borde = new Uint8Array(W * H), ptsB = [];
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (mag[i] > umbral) { borde[i] = 1; ptsB.push([x, y]); } }
+    if (ptsB.length < 60) return null;
+    ptsB.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cruz = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const inf = [], sup = [];
+    for (const p of ptsB) { while (inf.length >= 2 && cruz(inf[inf.length - 2], inf[inf.length - 1], p) <= 0) inf.pop(); inf.push(p); }
+    for (let i = ptsB.length - 1; i >= 0; i--) { const p = ptsB[i]; while (sup.length >= 2 && cruz(sup[sup.length - 2], sup[sup.length - 1], p) <= 0) sup.pop(); sup.push(p); }
+    let casco = inf.slice(0, -1).concat(sup.slice(0, -1));
+    if (casco.length < 4) return null;
+    const areaTri = (a, b, c) => Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2;
+    const areaPoly = (ps) => { let a = 0; for (let i = 0; i < ps.length; i++) { const [x1, y1] = ps[i], [x2, y2] = ps[(i + 1) % ps.length]; a += x1 * y2 - x2 * y1; } return Math.abs(a) / 2; };
+    const areaCasco = areaPoly(casco);
+    while (casco.length > 4) {
+      let peor = 0, menor = Infinity;
+      for (let i = 0; i < casco.length; i++) { const a = areaTri(casco[(i - 1 + casco.length) % casco.length], casco[i], casco[(i + 1) % casco.length]); if (a < menor) { menor = a; peor = i; } }
+      casco.splice(peor, 1);
+    }
+    const porSuma = [...casco].sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]));
+    const tl = porSuma[0], br = porSuma[3];
+    const resto = [porSuma[1], porSuma[2]].sort((a, b) => (a[0] - a[1]) - (b[0] - b[1]));
+    const quad = [tl, resto[1], br, resto[0]];
+    const areaQ = areaPoly(quad), ratio = areaQ / total;
+    if (ratio < 0.15 || ratio > 0.95) return null;
+    if (areaQ < areaCasco * 0.70) return null;
+    for (let i = 0; i < 4; i++) {
+      const a = quad[i], b = quad[(i + 1) % 4], c = quad[(i + 3) % 4];
+      const v1 = [b[0] - a[0], b[1] - a[1]], v2 = [c[0] - a[0], c[1] - a[1]];
+      const l1 = Math.hypot(v1[0], v1[1]), l2 = Math.hypot(v2[0], v2[1]);
+      if (l1 < W * 0.10 || l2 < H * 0.10) return null;
+      const ang = Math.acos(Math.min(1, Math.max(-1, (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2)))) * 180 / Math.PI;
+      if (ang < 25 || ang > 155) return null;
+    }
+    let apoyos = 0, muestras = 0;
+    for (let s = 0; s < 4; s++) {
+      const a = quad[s], b = quad[(s + 1) % 4]; let ladoOk = 0; const NL = 30;
+      for (let t = 0; t <= NL; t++) {
+        const x = Math.round(a[0] + (b[0] - a[0]) * t / NL), y = Math.round(a[1] + (b[1] - a[1]) * t / NL);
+        let ok = 0;
+        for (let dy = -3; dy <= 3 && !ok; dy++) for (let dx = -3; dx <= 3 && !ok; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < W && yy < H && borde[yy * W + xx]) ok = 1; }
+        ladoOk += ok; muestras++; apoyos += ok;
+      }
+      if (ladoOk / (NL + 1) < 0.22) return null;
+    }
+    if (apoyos / muestras < 0.45) return null;
+    return quad.map(([x, y]) => [x / W, y / H]);
+  } catch { return null; }
+}
 /* Editor de recorte: la foto ya rotada a tamaño completo, 4 esquinas arrastrables sobre un
    lienzo; fuera del cuadrilátero se atenúa. Restablecer = foto entera; Aplicar guarda el
    cuadrilátero en foto.crop (o null si quedó la foto entera). */
@@ -3169,6 +3256,12 @@ async function pdfCropOpen(i) {
   catch { toast('No se pudo abrir la foto para recortar'); return; }
   const entera = [[0, 0], [1, 0], [1, 1], [0, 1]];
   let pts = (foto.crop || entera).map(p => [...p]);
+  /* Sin recorte previo, la detección automática propone las esquinas al abrir (nunca aplica
+     sola: quedan en el editor para ajustarlas y pulsar Aplicar). Con recorte guardado se
+     respeta ese y la detección solo corre con el botón Detectar. */
+  let avisoIni = '';
+  if (!foto.crop) { const prop = pdfDetectCrop(srcCv); if (prop) { pts = prop; avisoIni = 'Bordes detectados: ajústalos si hace falta'; } }
+  const aviso = h('p', { class:'sheet-p', id:'pdfCropAviso', role:'status', text:avisoIni });
   const wrap = h('div', { class:'pdf-crop-wrap' }); wrap.append(srcCv);
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg'); svg.setAttribute('class', 'pdf-crop-svg');
@@ -3197,6 +3290,10 @@ async function pdfCropOpen(i) {
   };
   pintar();
   const btns = h('div', { class:'pdf-crop-btns' },
+    h('button', { class:'btn secondary', type:'button', id:'pdfCropDetectar', onclick:() => {
+      const prop = pdfDetectCrop(srcCv);
+      if (prop) { pts = prop; pintar(); aviso.textContent = 'Bordes detectados: ajústalos si hace falta'; }
+      else toast('No se detectaron bordes claros'); } }, 'Detectar'),
     h('button', { class:'btn secondary', type:'button', onclick:() => { pts = entera.map(p => [...p]); pintar(); } }, 'Restablecer'),
     h('button', { class:'btn secondary', type:'button', onclick:() => pdfSheet() }, 'Cancelar'),
     h('button', { class:'btn primary', type:'button', onclick:() => {
@@ -3204,7 +3301,7 @@ async function pdfCropOpen(i) {
       foto.crop = esEntera ? null : pts.map(p => [...p]); foto._thumbK = null; pdfSheet(); } }, 'Aplicar'));
   openSheet({ title:'Recortar foto ' + (i + 1), body:[
     h('p', { class:'sheet-p', text:'Arrastra las esquinas para encuadrar solo el documento. Al crear el PDF se endereza la perspectiva.' }),
-    wrap, btns] });
+    aviso, wrap, btns] });
 }
 async function pdfCrear() {
   if (PDFT.creando) return false;

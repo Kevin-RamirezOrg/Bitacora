@@ -196,6 +196,52 @@ def reintentar_repite_identificador(pg_):
         pg.fill('#chatIn', 'otra cosa'); pg.click('.send'); pg.wait_for_timeout(800)
         assert ids[2] and ids[2] != ids[0], ids
 
+def _png_documento():
+    """PNG sintético sin PIL: documento claro en perspectiva sobre fondo oscuro, con líneas
+    interiores (como texto). Devuelve la ruta. Las esquinas reales son QUAD (relativas)."""
+    import os, struct, tempfile, zlib
+    W, H = 480, 600
+    QUAD = [(0.18, 0.12), (0.85, 0.22), (0.78, 0.88), (0.10, 0.78)]
+    Q = [(x * W, y * H) for x, y in QUAD]
+    def dentro(x, y, poly):
+        c = False; j = len(poly) - 1
+        for i in range(len(poly)):
+            xi, yi = poly[i]; xj, yj = poly[j]
+            if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi) + xi): c = not c
+            j = i
+        return c
+    def cerca_seg(x, y, a, b, d2max):
+        ax, ay = a; bx, by = b; dx, dy = bx - ax, by - ay
+        t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+        px, py = ax + t * dx, ay + t * dy
+        return (x - px) ** 2 + (y - py) ** 2 <= d2max
+    lineas = []
+    for i in range(9):
+        t = 0.12 + i * 0.075
+        lx = QUAD[0][0] + (QUAD[3][0] - QUAD[0][0]) * t; ly = QUAD[0][1] + (QUAD[3][1] - QUAD[0][1]) * t
+        rx = QUAD[1][0] + (QUAD[2][0] - QUAD[1][0]) * t; ry = QUAD[1][1] + (QUAD[2][1] - QUAD[1][1]) * t
+        lineas.append((((lx * W + 25), (ly * H)), ((rx * W - 30), (ry * H))))
+    filas = []
+    for y in range(H):
+        fila = bytearray([0])
+        for x in range(W):
+            if dentro(x, y, Q):
+                rgb = (120, 120, 120) if any(cerca_seg(x, y, a, b, 6.25) for a, b in lineas) else (238, 236, 228)
+            else:
+                rgb = (35, 38, 48)
+            fila += bytes(rgb)
+        filas.append(bytes(fila))
+    def chunk(tipo, datos):
+        c = struct.pack('>I', len(datos)) + tipo + datos
+        return c + struct.pack('>I', zlib.crc32(tipo + datos) & 0xffffffff)
+    png = (b'\x89PNG\r\n\x1a\n'
+           + chunk(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 2, 0, 0, 0))
+           + chunk(b'IDAT', zlib.compress(b''.join(filas)))
+           + chunk(b'IEND', b''))
+    ruta = os.path.join(tempfile.gettempdir(), 'documento-prueba.png')
+    open(ruta, 'wb').write(png)
+    return ruta
+
 @check
 def imagen_a_pdf(pg_):
     import base64, os, tempfile
@@ -242,6 +288,25 @@ def imagen_a_pdf(pg_):
         assert dl.value.suggested_filename.endswith('.pdf'), dl.value.suggested_filename
         pg.wait_for_timeout(400)
         assert not pg.evaluate("Object.values(window.__items || {}).some(x => x && x.format === 'pdf')"), 'el PDF no debe quedar guardado en la app'
+        assert not pg.errs, pg.errs
+    # Recorte automático: con un documento sintético detectable, al abrir el editor las
+    # esquinas ya vienen propuestas (distintas de la foto entera) y se pueden aplicar
+    ruta2 = _png_documento()
+    with abrir() as pg:
+        pg.click('.tab[data-view="files"]'); pg.wait_for_timeout(300)
+        pg.click('.fab'); pg.wait_for_timeout(400)
+        pg.click('text=Imagen a PDF'); pg.wait_for_timeout(800)
+        with pg.expect_file_chooser() as fc: pg.click('text=Galería')
+        fc.value.set_files(ruta2); pg.wait_for_timeout(600)
+        pg.click('button[aria-label="Recortar la foto 1"]'); pg.wait_for_timeout(900)
+        assert 'Recortar foto 1' in pg.inner_text('.sheet'), pg.inner_text('.sheet')
+        assert pg.query_selector('#pdfCropDetectar'), 'el editor muestra el botón Detectar'
+        assert 'Bordes detectados' in pg.inner_text('.sheet'), pg.inner_text('.sheet')  # propuso al abrir, sin recorte previo
+        izq = pg.evaluate("parseFloat(document.querySelector('.pdf-crop-pt').style.left)")
+        sup = pg.evaluate("parseFloat(document.querySelector('.pdf-crop-pt').style.top)")
+        assert 5 < izq < 40 and 3 < sup < 35, (izq, sup)  # esquina sup-izq propuesta cerca de la real (18 %, 12 %), no la de la foto entera (0, 0)
+        pg.click('.pdf-crop-btns button:has-text("Aplicar")'); pg.wait_for_timeout(900)
+        assert 'Recortada' in pg.inner_text('.sheet'), 'la propuesta se aplica como recorte'
         assert not pg.errs, pg.errs
 
 @check
