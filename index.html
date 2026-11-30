@@ -542,7 +542,6 @@ button.msg.yo[aria-expanded="true"]{border-color:var(--accent-ink)}
 .pdf-thumb .icon-btn{width:44px;height:44px}
 .pdf-thumb .icon-btn:disabled{opacity:.35}
 .pdf-prev{width:100%;max-height:300px;object-fit:contain;background:#fff;border-radius:var(--r-md);border:1.5px solid var(--line-strong)}
-.pdf-doc{filter:grayscale(1) contrast(1.45) brightness(1.08)}
 .edit-bar{margin:0 0 8px}
 .edit-bar span{flex:1}
 .cnt .pc{gap:10px}
@@ -1181,6 +1180,24 @@ function folderRow(id, it) {
 }
 
 /* ---------- Home ---------- */
+/* ---------- Almacenamiento (estimación en el cliente contra el 1 GiB de Firestore, plan Spark) ---------- */
+const FS_QUOTA = 1073741824; // 1 GiB: almacenamiento total de Firestore en el plan Spark
+const FS_DOC_EXTRA = 128; // sobrecarga fija estimada por documento (nombres de campo, índices)
+const TE = new TextEncoder();
+function storageSection() {
+  let used = 0;
+  const suma = v => { if (typeof v === 'string') used += TE.encode(v).length; else if (Array.isArray(v)) v.forEach(suma); else if (v && typeof v === 'object') Object.values(v).forEach(suma); };
+  S.items.forEach(v => { suma(v); used += FS_DOC_EXTRA; });
+  const n = files().length;
+  const pct = Math.min(100, used / FS_QUOTA * 100);
+  const pctTxt = pct < 0.01 ? 'menos del 0.01 %' : pct.toFixed(2) + ' %';
+  const card = h('div', { class:'hoy-card' },
+    h('h3', { text:'Usado ' + fmtSize(used) + ' de 1 GiB · quedan unos ' + fmtSize(Math.max(0, FS_QUOTA - used)) }),
+    h('div', { class:'prog', role:'progressbar', 'aria-label':'Espacio usado de Firestore', 'aria-valuemin':'0', 'aria-valuemax':'100', 'aria-valuenow':String(Math.round(pct * 100) / 100) }, h('i', { style:{ width:(used ? Math.max(pct, 0.5) : 0) + '%' } })),
+    h('p', { class:'sub', text:pctTxt + ' · ' + n + ' nota' + (n === 1 ? '' : 's') + '. Estimación según tus notas cargadas; Firestore no muestra el total exacto a la app.' }));
+  return h('section', { class:'sec' }, h('div', { class:'sec-h' }, h('h2', { text:'Almacenamiento' })), card);
+}
+
 function viewHome(scr) {
   const sc = h('div',{class:'scroll'}); const w = h('div',{class:'wrap pad'}); sc.append(w); scr.append(sc);
   const d = new Date().toLocaleDateString('es',{weekday:'long',day:'numeric',month:'long'});
@@ -1190,6 +1207,9 @@ function viewHome(scr) {
   w.append(h('div',{style:{marginTop:'18px'}}, h('button',{class:'search-field',onclick:()=>navigate('search'),'aria-label':'Buscar'}, ic('search'), 'Buscar en tus notas')));
   const mn = modeNote(); if (mn) w.append(mn);
   if (!S.ready) { w.append(h('p',{class:'date',style:{marginTop:'28px'},text:'Cargando tus notas…'})); return; }
+
+  // Almacenamiento de Firestore (estimación), encima de Urgente
+  w.append(storageSection());
 
   // Urgente (the charts and today's classes live in the Panel tab)
   w.append(hoySection());
@@ -2969,10 +2989,10 @@ async function audioStart(file, folder) {
 let jspdfP = null;
 const loadJsPdf = () => jspdfP || (jspdfP = new Promise((ok, no) => { if (window.jspdf?.jsPDF) return ok();
   const s = document.createElement('script'); s.src = 'lib/jspdf.umd.min.js?v=2.5.2'; s.onload = () => window.jspdf?.jsPDF ? ok() : no(new Error('jspdf')); s.onerror = () => { jspdfP = null; no(new Error('jspdf')); }; document.head.append(s); }));
-const PDFT = { fotos:[], filtro:'doc', name:'', estado:null, error:null, creando:false, storage:null };
+const PDFT = { fotos:[], name:'', estado:null, error:null, creando:false };
 function pdfPick() {
   PDFT.fotos.forEach(f => URL.revokeObjectURL(f.url)); PDFT.fotos = [];
-  PDFT.filtro = 'doc'; PDFT.estado = null; PDFT.error = null; PDFT.creando = false; PDFT.storage = null;
+  PDFT.estado = null; PDFT.error = null; PDFT.creando = false;
   const ahora = new Date();
   PDFT.name = 'Escaneo · ' + ahora.toLocaleDateString('es', { day:'numeric', month:'short' }) + ', ' + ahora.toLocaleTimeString('es', { hour:'2-digit', minute:'2-digit' });
   pdfSheet(); loadJsPdf().catch(() => {});
@@ -2985,36 +3005,12 @@ function pdfAddInput(camara) {
     if (fs.length) { PDFT.error = null; pdfSheet(); } };
   document.body.append(inp); inp.click();
 }
-function pdfStorageBox() {
-  const box = h('div', { id:'pdfStorage' });
-  const paint = () => {
-    box.innerHTML = '';
-    const st = PDFT.storage;
-    if (st === null) { box.append(h('p', { class:'sheet-p', text:'Leyendo el almacenamiento…' })); return; }
-    if (!st) { box.append(h('p', { class:'sheet-p', text:'No se pudo leer el almacenamiento del dispositivo' })); return; }
-    const pct = st.quota ? Math.min(100, Math.round(st.usage / st.quota * 100)) : 0;
-    box.append(h('div', { class:'prog', role:'progressbar', 'aria-label':'Almacenamiento usado por la app', 'aria-valuemin':'0', 'aria-valuemax':'100', 'aria-valuenow':String(pct) }, h('i', { style:{ width:pct + '%' } })),
-      h('p', { class:'sheet-p', text:'La app usa ' + fmtSize(st.usage) + ' de ' + fmtSize(st.quota) + ' · quedan unos ' + fmtSize(Math.max(0, st.quota - st.usage)) + ' disponibles (estimación del navegador para este sitio en este dispositivo).' }));
-  };
-  paint();
-  if (PDFT.storage === null) {
-    if (navigator.storage?.estimate) navigator.storage.estimate()
-      .then(e => { PDFT.storage = e && e.quota != null ? { usage:e.usage || 0, quota:e.quota } : false; if (box.isConnected) paint(); })
-      .catch(() => { PDFT.storage = false; if (box.isConnected) paint(); });
-    else { PDFT.storage = false; paint(); }
-  }
-  return box;
-}
 function pdfSheet() {
   const name = h('input', { class:'input', id:'pdfName', value:PDFT.name, autocomplete:'off', 'aria-label':'Nombre del PDF' });
   name.addEventListener('input', () => { PDFT.name = name.value; });
   const src = h('div', { class:'pdf-src' },
     h('button', { class:'btn secondary', type:'button', onclick:() => pdfAddInput(false) }, ic('image'), 'Galería'),
     h('button', { class:'btn secondary', type:'button', onclick:() => pdfAddInput(true) }, ic('camera'), 'Cámara'));
-  const mkOpt = (grupo, val, icName, label, sub) => h('button', { class:'fmt', type:'button', 'aria-pressed':String(PDFT[grupo] === val), onclick:() => { PDFT[grupo] = val; pdfSheet(); } }, ic(icName), label, h('small', { text:sub }));
-  const filtros = h('div', { class:'fmts', style:{ gridTemplateColumns:'1fr 1fr' } },
-    mkOpt('filtro', 'orig', 'image', 'Original', 'Tal como salió la foto'),
-    mkOpt('filtro', 'doc', 'doc', 'Documento', 'Blanco y negro, contraste fuerte'));
   const list = h('div', { class:'pdf-thumbs' });
   PDFT.fotos.forEach((f, i) => {
     const acts = h('div', { class:'pdf-tacts' },
@@ -3023,18 +3019,16 @@ function pdfSheet() {
       h('button', { class:'icon-btn', 'aria-label':'Girar la foto ' + (i + 1), onclick:() => { f.rot = (f.rot + 90) % 360; pdfSheet(); } }, ic('rotate')),
       h('button', { class:'icon-btn', 'aria-label':'Quitar la foto ' + (i + 1), onclick:() => { URL.revokeObjectURL(f.url); PDFT.fotos.splice(i, 1); pdfSheet(); } }, ic('trash')));
     list.append(h('div', { class:'pdf-thumb' },
-      h('img', { src:f.url, alt:'', class: PDFT.filtro === 'doc' ? 'pdf-doc' : '', style: f.rot ? { transform:'rotate(' + f.rot + 'deg)' } : null }),
+      h('img', { src:f.url, alt:'', style: f.rot ? { transform:'rotate(' + f.rot + 'deg)' } : null }),
       h('span', { class:'pdf-tinfo' }, h('b', { text:f.file.name || 'Foto ' + (i + 1) }), h('span', { text:'Página ' + (i + 1) })), acts));
   });
-  const preview = PDFT.fotos.length ? h('img', { class:'pdf-prev' + (PDFT.filtro === 'doc' ? ' pdf-doc' : ''), src:PDFT.fotos[0].url, alt:'Vista previa de la primera página', style: PDFT.fotos[0].rot ? { transform:'rotate(' + PDFT.fotos[0].rot + 'deg)' } : null }) : null;
+  const preview = PDFT.fotos.length ? h('img', { class:'pdf-prev', src:PDFT.fotos[0].url, alt:'Vista previa de la primera página', style: PDFT.fotos[0].rot ? { transform:'rotate(' + PDFT.fotos[0].rot + 'deg)' } : null }) : null;
   openSheet({ title:'Imagen a PDF', confirm:'Crear PDF',
     body: [h('div', { class:'field' }, h('label', { for:'pdfName', text:'Nombre' }), name),
       h('div', { class:'field' }, h('label', { text:'Fotos' }), src),
       preview,
       PDFT.fotos.length ? list : h('p', { class:'sheet-p', text:'Elige fotos de la galería o toma fotos con la cámara. El orden de la lista es el orden de las páginas.' }),
-      h('div', { class:'field' }, h('label', { text:'Filtro (vista previa arriba)' }), filtros),
       h('p', { class:'sheet-p', text:'El PDF se guarda en tu dispositivo: se descarga al crearlo y no queda ninguna copia en Bitácora. Para borrarlo, usa el administrador de archivos de tu teléfono.' }),
-      h('div', { class:'field' }, h('label', { text:'Almacenamiento del dispositivo' }), pdfStorageBox()),
       PDFT.estado ? h('p', { class:'sheet-p', id:'pdfEstado', role:'status', text:PDFT.estado }) : null,
       PDFT.error ? h('div', { class:'note-bar alert', role:'alert' }, h('span', { text:PDFT.error })) : null].filter(Boolean),
     onConfirm: () => pdfCrear() });
@@ -3048,9 +3042,6 @@ async function pdfCanvas(foto) {
   const cv = document.createElement('canvas'); cv.width = girada ? hh : w; cv.height = girada ? w : hh;
   const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
   cx.translate(cv.width / 2, cv.height / 2); cx.rotate(foto.rot * Math.PI / 180); cx.drawImage(im, -w / 2, -hh / 2, w, hh);
-  if (PDFT.filtro === 'doc') { const d = cx.getImageData(0, 0, cv.width, cv.height); const a = d.data;
-    for (let i = 0; i < a.length; i += 4) { let g = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2]; g = Math.max(0, Math.min(255, ((g / 255 - 0.5) * 1.55 + 0.54) * 255)); a[i] = a[i + 1] = a[i + 2] = g; }
-    cx.putImageData(d, 0, 0); }
   return cv;
 }
 async function pdfCrear() {

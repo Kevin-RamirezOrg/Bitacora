@@ -212,9 +212,9 @@ def imagen_a_pdf(pg_):
         assert 'El PDF se guarda en tu dispositivo' in hoja, hoja  # destino único: el dispositivo, sin guardado en la nube
         assert 'Guardar en' not in hoja, hoja  # ya no hay selector de destino
         assert not pg.query_selector('.fmt:has-text("Bitácora")'), 'sin opción de guardar en Bitácora'
-        pg.wait_for_timeout(800)
-        alm = pg.inner_text('#pdfStorage')
-        assert 'disponibles' in alm or 'No se pudo leer el almacenamiento' in alm, alm  # pantallita de almacenamiento del dispositivo
+        assert 'Filtro' not in hoja, hoja  # sin selector de filtro: las fotos van siempre en Original
+        assert not pg.query_selector('.fmt:has-text("Documento")'), 'sin filtro Documento'
+        assert not pg.query_selector('#pdfStorage'), 'la pantallita de almacenamiento ya no va en la hoja del PDF'
         with pg.expect_file_chooser() as fc: pg.click('text=Galería')
         fc.value.set_files(ruta); pg.wait_for_timeout(600)
         assert pg.query_selector('.pdf-thumb'), 'la foto elegida aparece en la lista de páginas'
@@ -223,6 +223,18 @@ def imagen_a_pdf(pg_):
         assert dl.value.suggested_filename.endswith('.pdf'), dl.value.suggested_filename
         pg.wait_for_timeout(400)
         assert not pg.evaluate("Object.values(window.__items || {}).some(x => x && x.format === 'pdf')"), 'el PDF no debe quedar guardado en la app'
+        assert not pg.errs, pg.errs
+
+@check
+def almacenamiento_en_inicio(pg_):
+    with abrir() as pg:
+        pg.wait_for_timeout(600)
+        txt = pg.inner_text('#screen')
+        assert 'Almacenamiento' in txt, txt
+        assert 'de 1 GiB' in txt and 'quedan unos' in txt, txt  # cifras contra el 1 GiB de Firestore (Spark)
+        assert 'Estimación según tus notas cargadas' in txt, txt
+        assert txt.index('Almacenamiento') < txt.index('Urgente'), 'la tarjeta va arriba de Urgente'
+        assert pg.query_selector('.sec .prog'), 'la tarjeta lleva su barra de progreso'
         assert not pg.errs, pg.errs
 
 if __name__ == '__main__':
