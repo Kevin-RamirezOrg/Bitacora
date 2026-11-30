@@ -531,6 +531,18 @@ button.msg.yo[aria-expanded="true"]{border-color:var(--accent-ink)}
 .conv-btn.end{background:var(--danger);border-color:var(--danger);color:#1A0E0C}
 .prog{height:10px;border-radius:99px;background:var(--surface-2);border:1px solid var(--line-strong);overflow:hidden;margin:4px 0 12px}
 .prog i{display:block;height:100%;background:var(--accent);transition:width .3s}
+.pdf-src{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pdf-thumbs{display:flex;flex-direction:column;gap:10px;margin:4px 0 6px}
+.pdf-thumb{display:flex;gap:10px;align-items:center;background:var(--surface-2);border:1.5px solid var(--line-strong);border-radius:var(--r-md);padding:8px}
+.pdf-thumb img{width:56px;height:72px;object-fit:contain;background:#fff;border-radius:6px;flex:none}
+.pdf-thumb .pdf-tinfo{flex:1;min-width:0}
+.pdf-thumb .pdf-tinfo b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pdf-thumb .pdf-tinfo span{font-size:12.5px;color:var(--muted)}
+.pdf-thumb .pdf-tacts{display:flex;gap:2px;flex:none}
+.pdf-thumb .icon-btn{width:44px;height:44px}
+.pdf-thumb .icon-btn:disabled{opacity:.35}
+.pdf-prev{width:100%;max-height:300px;object-fit:contain;background:#fff;border-radius:var(--r-md);border:1.5px solid var(--line-strong)}
+.pdf-doc{filter:grayscale(1) contrast(1.45) brightness(1.08)}
 .edit-bar{margin:0 0 8px}
 .edit-bar span{flex:1}
 .cnt .pc{gap:10px}
@@ -793,6 +805,11 @@ const ICON = {
   dup: sv('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/><path d="M14 11v6M11 14h6"/>'),
   download: sv('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
   upload: sv('<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>'),
+  image: sv('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5.5-5 3 2.5L17 11l3 3.5"/>'),
+  camera: sv('<path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.2"/>'),
+  rotate: sv('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>'),
+  up: sv('<path d="M6 14l6-6 6 6"/>', 2.3),
+  down: sv('<path d="M6 10l6 6 6-6"/>', 2.3),
   convert: sv('<path d="M4 7h13l-3-3M20 17H7l3 3"/>'),
   undo: sv('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'),
   redo: sv('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>'),
@@ -1143,6 +1160,7 @@ function modeNote() {
   return h('div',{class:'note-bar'+(alert?' alert':''),role:'status'}, h('span',{text:msg}), act ? h('button',{class:'link',onclick:act[1],text:act[0]}) : null);
 }
 const fmtIcon = it => ICON[FORMATS[it.format]?.icon || 'doc'];
+const fmtSize = b => { if (b == null || isNaN(b)) return ''; if (b < 1024) return b + ' B'; if (b < 1048576) return (b/1024).toFixed(b < 10240 ? 1 : 0) + ' KB'; if (b < 1073741824) return (b/1048576).toFixed(1) + ' MB'; return (b/1073741824).toFixed(1) + ' GB'; };
 function fileRow(id, it, opts={}) {
   const sub = opts.sub ?? (it.format==='code' ? langInfo(it.lang)[1] : FORMATS[it.format]?.label);
   const row = h('div',{class:'row',role:'button',tabindex:'0', onclick:()=>openFile(id), onkeydown:e=>{ if(e.key==='Enter') openFile(id); }},
@@ -2866,6 +2884,7 @@ function createSheet(folder = S.view==='files' ? S.folder : null) {
     h('div',{class:'act-sep'}),
     act('folder','Nueva carpeta',()=>folderSheet(folder)),
     act('paste','Guardar en el portapapeles',()=>clipEdit(true)),
+    act('image','Imagen a PDF',()=>pdfPick()),
     S.isOwner ? act('upload','Transcribir un audio a nota',()=>audioPick(loc.value || folder)) : null);
   openSheet({ title:'Nueva nota', confirm:'Crear nota', focus:name,
     body:[h('div',{class:'field'}, h('label',{for:'fName',text:'Nombre'}), name), h('div',{class:'field'}, h('label',{text:'Formato'}), fm), langF, h('div',{class:'field'}, h('label',{for:'locSel',text:'Carpeta'}), loc), extra],
@@ -2943,6 +2962,124 @@ async function audioStart(file, folder) {
   } catch (e) { done(e.message); }
 }
 
+/* ================= Imagen a PDF =================
+   El PDF se arma en el propio dispositivo (Canvas + jsPDF) y se descarga: no se guarda nada en
+   Bitácora ni en la nube (decisión de Kevin, 29 nov: solo en el dispositivo). Para borrarlo basta
+   el administrador de archivos del teléfono. jsPDF se carga solo al usar la herramienta, como highlight.js. */
+let jspdfP = null;
+const loadJsPdf = () => jspdfP || (jspdfP = new Promise((ok, no) => { if (window.jspdf?.jsPDF) return ok();
+  const s = document.createElement('script'); s.src = 'lib/jspdf.umd.min.js?v=2.5.2'; s.onload = () => window.jspdf?.jsPDF ? ok() : no(new Error('jspdf')); s.onerror = () => { jspdfP = null; no(new Error('jspdf')); }; document.head.append(s); }));
+const PDFT = { fotos:[], filtro:'doc', name:'', estado:null, error:null, creando:false, storage:null };
+function pdfPick() {
+  PDFT.fotos.forEach(f => URL.revokeObjectURL(f.url)); PDFT.fotos = [];
+  PDFT.filtro = 'doc'; PDFT.estado = null; PDFT.error = null; PDFT.creando = false; PDFT.storage = null;
+  const ahora = new Date();
+  PDFT.name = 'Escaneo · ' + ahora.toLocaleDateString('es', { day:'numeric', month:'short' }) + ', ' + ahora.toLocaleTimeString('es', { hour:'2-digit', minute:'2-digit' });
+  pdfSheet(); loadJsPdf().catch(() => {});
+}
+function pdfAddInput(camara) {
+  const inp = camara ? h('input', { type:'file', accept:'image/*', capture:'environment', hidden:true })
+                     : h('input', { type:'file', accept:'image/*', multiple:true, hidden:true });
+  inp.onchange = () => { const fs = [...inp.files]; inp.remove();
+    fs.forEach(f => { if (f.type.startsWith('image/')) PDFT.fotos.push({ file:f, url:URL.createObjectURL(f), rot:0 }); });
+    if (fs.length) { PDFT.error = null; pdfSheet(); } };
+  document.body.append(inp); inp.click();
+}
+function pdfStorageBox() {
+  const box = h('div', { id:'pdfStorage' });
+  const paint = () => {
+    box.innerHTML = '';
+    const st = PDFT.storage;
+    if (st === null) { box.append(h('p', { class:'sheet-p', text:'Leyendo el almacenamiento…' })); return; }
+    if (!st) { box.append(h('p', { class:'sheet-p', text:'No se pudo leer el almacenamiento del dispositivo' })); return; }
+    const pct = st.quota ? Math.min(100, Math.round(st.usage / st.quota * 100)) : 0;
+    box.append(h('div', { class:'prog', role:'progressbar', 'aria-label':'Almacenamiento usado por la app', 'aria-valuemin':'0', 'aria-valuemax':'100', 'aria-valuenow':String(pct) }, h('i', { style:{ width:pct + '%' } })),
+      h('p', { class:'sheet-p', text:'La app usa ' + fmtSize(st.usage) + ' de ' + fmtSize(st.quota) + ' · quedan unos ' + fmtSize(Math.max(0, st.quota - st.usage)) + ' disponibles (estimación del navegador para este sitio en este dispositivo).' }));
+  };
+  paint();
+  if (PDFT.storage === null) {
+    if (navigator.storage?.estimate) navigator.storage.estimate()
+      .then(e => { PDFT.storage = e && e.quota != null ? { usage:e.usage || 0, quota:e.quota } : false; if (box.isConnected) paint(); })
+      .catch(() => { PDFT.storage = false; if (box.isConnected) paint(); });
+    else { PDFT.storage = false; paint(); }
+  }
+  return box;
+}
+function pdfSheet() {
+  const name = h('input', { class:'input', id:'pdfName', value:PDFT.name, autocomplete:'off', 'aria-label':'Nombre del PDF' });
+  name.addEventListener('input', () => { PDFT.name = name.value; });
+  const src = h('div', { class:'pdf-src' },
+    h('button', { class:'btn secondary', type:'button', onclick:() => pdfAddInput(false) }, ic('image'), 'Galería'),
+    h('button', { class:'btn secondary', type:'button', onclick:() => pdfAddInput(true) }, ic('camera'), 'Cámara'));
+  const mkOpt = (grupo, val, icName, label, sub) => h('button', { class:'fmt', type:'button', 'aria-pressed':String(PDFT[grupo] === val), onclick:() => { PDFT[grupo] = val; pdfSheet(); } }, ic(icName), label, h('small', { text:sub }));
+  const filtros = h('div', { class:'fmts', style:{ gridTemplateColumns:'1fr 1fr' } },
+    mkOpt('filtro', 'orig', 'image', 'Original', 'Tal como salió la foto'),
+    mkOpt('filtro', 'doc', 'doc', 'Documento', 'Blanco y negro, contraste fuerte'));
+  const list = h('div', { class:'pdf-thumbs' });
+  PDFT.fotos.forEach((f, i) => {
+    const acts = h('div', { class:'pdf-tacts' },
+      h('button', { class:'icon-btn', 'aria-label':'Subir la foto ' + (i + 1), disabled: i === 0 || null, onclick:() => { [PDFT.fotos[i - 1], PDFT.fotos[i]] = [PDFT.fotos[i], PDFT.fotos[i - 1]]; pdfSheet(); } }, ic('up')),
+      h('button', { class:'icon-btn', 'aria-label':'Bajar la foto ' + (i + 1), disabled: i === PDFT.fotos.length - 1 || null, onclick:() => { [PDFT.fotos[i + 1], PDFT.fotos[i]] = [PDFT.fotos[i], PDFT.fotos[i + 1]]; pdfSheet(); } }, ic('down')),
+      h('button', { class:'icon-btn', 'aria-label':'Girar la foto ' + (i + 1), onclick:() => { f.rot = (f.rot + 90) % 360; pdfSheet(); } }, ic('rotate')),
+      h('button', { class:'icon-btn', 'aria-label':'Quitar la foto ' + (i + 1), onclick:() => { URL.revokeObjectURL(f.url); PDFT.fotos.splice(i, 1); pdfSheet(); } }, ic('trash')));
+    list.append(h('div', { class:'pdf-thumb' },
+      h('img', { src:f.url, alt:'', class: PDFT.filtro === 'doc' ? 'pdf-doc' : '', style: f.rot ? { transform:'rotate(' + f.rot + 'deg)' } : null }),
+      h('span', { class:'pdf-tinfo' }, h('b', { text:f.file.name || 'Foto ' + (i + 1) }), h('span', { text:'Página ' + (i + 1) })), acts));
+  });
+  const preview = PDFT.fotos.length ? h('img', { class:'pdf-prev' + (PDFT.filtro === 'doc' ? ' pdf-doc' : ''), src:PDFT.fotos[0].url, alt:'Vista previa de la primera página', style: PDFT.fotos[0].rot ? { transform:'rotate(' + PDFT.fotos[0].rot + 'deg)' } : null }) : null;
+  openSheet({ title:'Imagen a PDF', confirm:'Crear PDF',
+    body: [h('div', { class:'field' }, h('label', { for:'pdfName', text:'Nombre' }), name),
+      h('div', { class:'field' }, h('label', { text:'Fotos' }), src),
+      preview,
+      PDFT.fotos.length ? list : h('p', { class:'sheet-p', text:'Elige fotos de la galería o toma fotos con la cámara. El orden de la lista es el orden de las páginas.' }),
+      h('div', { class:'field' }, h('label', { text:'Filtro (vista previa arriba)' }), filtros),
+      h('p', { class:'sheet-p', text:'El PDF se guarda en tu dispositivo: se descarga al crearlo y no queda ninguna copia en Bitácora. Para borrarlo, usa el administrador de archivos de tu teléfono.' }),
+      h('div', { class:'field' }, h('label', { text:'Almacenamiento del dispositivo' }), pdfStorageBox()),
+      PDFT.estado ? h('p', { class:'sheet-p', id:'pdfEstado', role:'status', text:PDFT.estado }) : null,
+      PDFT.error ? h('div', { class:'note-bar alert', role:'alert' }, h('span', { text:PDFT.error })) : null].filter(Boolean),
+    onConfirm: () => pdfCrear() });
+}
+const pdfImgLoad = url => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = url; });
+async function pdfCanvas(foto) {
+  const im = await pdfImgLoad(foto.url);
+  const girada = foto.rot % 180 !== 0;
+  let w = im.naturalWidth, hh = im.naturalHeight;
+  const esc = Math.min(1, 2000 / Math.max(w, hh)); w = Math.max(1, Math.round(w * esc)); hh = Math.max(1, Math.round(hh * esc));
+  const cv = document.createElement('canvas'); cv.width = girada ? hh : w; cv.height = girada ? w : hh;
+  const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+  cx.translate(cv.width / 2, cv.height / 2); cx.rotate(foto.rot * Math.PI / 180); cx.drawImage(im, -w / 2, -hh / 2, w, hh);
+  if (PDFT.filtro === 'doc') { const d = cx.getImageData(0, 0, cv.width, cv.height); const a = d.data;
+    for (let i = 0; i < a.length; i += 4) { let g = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2]; g = Math.max(0, Math.min(255, ((g / 255 - 0.5) * 1.55 + 0.54) * 255)); a[i] = a[i + 1] = a[i + 2] = g; }
+    cx.putImageData(d, 0, 0); }
+  return cv;
+}
+async function pdfCrear() {
+  if (PDFT.creando) return false;
+  if (!PDFT.fotos.length) { toast('Agrega al menos una foto'); return false; }
+  PDFT.creando = true; PDFT.error = null;
+  try {
+    PDFT.estado = 'Preparando…'; pdfSheet();
+    await loadJsPdf();
+    const { jsPDF } = window.jspdf;
+    let doc = null;
+    for (let i = 0; i < PDFT.fotos.length; i++) {
+      PDFT.estado = 'Creando el PDF… página ' + (i + 1) + ' de ' + PDFT.fotos.length; pdfSheet();
+      const cv = await pdfCanvas(PDFT.fotos[i]);
+      const orient = cv.width >= cv.height ? 'landscape' : 'portrait';
+      if (!doc) doc = new jsPDF({ unit:'mm', format:'a4', orientation:orient }); else doc.addPage('a4', orient);
+      const pw = doc.internal.pageSize.getWidth(), ph = doc.internal.pageSize.getHeight();
+      const r = Math.min(pw / cv.width, ph / cv.height), dw = cv.width * r, dh = cv.height * r;
+      doc.addImage(cv.toDataURL('image/jpeg', 0.82), 'JPEG', (pw - dw) / 2, (ph - dh) / 2, dw, dh);
+    }
+    const blob = doc.output('blob');
+    saveBlob((PDFT.name.trim() || 'Escaneo') + '.pdf', blob, 'application/pdf');
+    PDFT.creando = false; PDFT.estado = null;
+    PDFT.fotos.forEach(f => URL.revokeObjectURL(f.url)); PDFT.fotos = [];
+    toast('PDF guardado en tu dispositivo: ' + (PDFT.name.trim() || 'Escaneo'));
+    closeSheet(); return false;
+  } catch (e) { console.error(e); PDFT.creando = false; PDFT.estado = null; PDFT.error = 'No se pudo crear el PDF. Inténtalo de nuevo.'; pdfSheet(); return false; }
+}
+
 function folderSheet(parent) {
   const name = h('input',{class:'input',id:'fName',placeholder:'Ej. Fundamentos de Big Data',autocomplete:'off'});
   const cp = colorPicker('c5'); const loc = folderSelect(parent);
@@ -2983,7 +3120,7 @@ function deleteSheet(id) { const it = get(id); if (!it) return; const sub = it.t
 function duplicate(id) { const it = get(id); if (!it) return; const nid = uid(); Store.set(nid, {...it, name:it.name+' (copia)', created:Date.now(), updated:Date.now()}); onData(); toast('Duplicado'); }
 
 /* ================= Editor ================= */
-function openFile(id) { if (!get(id)) return; if (S.view === 'editor') { navigate('editor',{fileId:id},'replace'); } else navigate('editor',{fileId:id}); }
+function openFile(id) { const it = get(id); if (!it) return; if (S.view === 'editor') { navigate('editor',{fileId:id},'replace'); } else navigate('editor',{fileId:id}); }
 function viewEditor(scr) {
   const id = S.fileId; const it = get(id);
   if (!it) { if (!S.ready) { scr.append(h('p',{class:'pad date',style:{marginTop:'40px'},text:'Cargando…'})); } else { setTimeout(()=>navigate('home',{},'replace'),0); } return; }

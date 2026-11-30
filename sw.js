@@ -5,7 +5,7 @@
 // Las notas no pasan por aquí: su copia sin conexión la maneja Firestore dentro de la página.
 const CACHE = 'bitacora-v2';
 const LIBS = ['firebase-app-compat.js?v=10.12.2', 'firebase-auth-compat.js?v=10.12.2', 'firebase-firestore-compat.js?v=10.12.2',
-  'marked.min.js?v=12.0.2', 'purify.min.js?v=3.1.6', 'highlight.min.js?v=11.9.0'].map((f) => '/lib/' + f);
+  'marked.min.js?v=12.0.2', 'purify.min.js?v=3.1.6', 'highlight.min.js?v=11.9.0', 'jspdf.umd.min.js?v=2.5.2'].map((f) => '/lib/' + f);
 const FIJOS = [...LIBS, '/manifest.webmanifest', '/icons/icon-192.png', '/icons/favicon-32.png'];
 const ESPERA_PAGINA_MS = 4000;
 

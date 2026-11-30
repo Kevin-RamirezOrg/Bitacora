@@ -196,6 +196,35 @@ def reintentar_repite_identificador(pg_):
         pg.fill('#chatIn', 'otra cosa'); pg.click('.send'); pg.wait_for_timeout(800)
         assert ids[2] and ids[2] != ids[0], ids
 
+@check
+def imagen_a_pdf(pg_):
+    import base64, os, tempfile
+    png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAIAQMAAAD+wSzIAAAABlBMVEX///+/v7+jQ3Y5AAAADklEQVQI12P4AIX8EAgALgAD/aNpbtEAAAAASUVORK5CYII=')
+    ruta = os.path.join(tempfile.gettempdir(), 'foto-prueba.png')
+    open(ruta, 'wb').write(png)
+    with abrir() as pg:
+        pg.click('.tab[data-view="files"]'); pg.wait_for_timeout(300)
+        pg.click('.fab'); pg.wait_for_timeout(400)
+        pg.click('text=Imagen a PDF'); pg.wait_for_timeout(800)
+        assert 'Imagen a PDF' in pg.inner_text('.sheet'), pg.inner_text('.sheet')
+        assert pg.evaluate("typeof window.jspdf") == 'object', 'jsPDF se carga solo al abrir la herramienta'
+        hoja = pg.inner_text('.sheet')
+        assert 'El PDF se guarda en tu dispositivo' in hoja, hoja  # destino único: el dispositivo, sin guardado en la nube
+        assert 'Guardar en' not in hoja, hoja  # ya no hay selector de destino
+        assert not pg.query_selector('.fmt:has-text("Bitácora")'), 'sin opción de guardar en Bitácora'
+        pg.wait_for_timeout(800)
+        alm = pg.inner_text('#pdfStorage')
+        assert 'disponibles' in alm or 'No se pudo leer el almacenamiento' in alm, alm  # pantallita de almacenamiento del dispositivo
+        with pg.expect_file_chooser() as fc: pg.click('text=Galería')
+        fc.value.set_files(ruta); pg.wait_for_timeout(600)
+        assert pg.query_selector('.pdf-thumb'), 'la foto elegida aparece en la lista de páginas'
+        assert 'Página 1' in pg.inner_text('.sheet')
+        with pg.expect_download(timeout=20000) as dl: pg.click('text=Crear PDF')
+        assert dl.value.suggested_filename.endswith('.pdf'), dl.value.suggested_filename
+        pg.wait_for_timeout(400)
+        assert not pg.evaluate("Object.values(window.__items || {}).some(x => x && x.format === 'pdf')"), 'el PDF no debe quedar guardado en la app'
+        assert not pg.errs, pg.errs
+
 if __name__ == '__main__':
     fallos = 0
     for n in (sys.argv[1:] or CHECKS):

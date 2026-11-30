@@ -32,6 +32,7 @@ Este archivo es el contexto completo del proyecto; cualquier asistente (Claude, 
 - App instalable (PWA) y dictado por voz.
 
 ### Publicado pero aún sin probar por Kevin con datos reales
+- **Imagen a PDF** (29 nov): desde Archivos → **+** → «Imagen a PDF»: fotos de galería o cámara, reordenar/girar/quitar, filtro Original o Documento (B/N con contraste, en Canvas), PDF A4 generado en el dispositivo con jsPDF que **se descarga al dispositivo**; no queda copia en Bitácora (decisión de Kevin: solo en el dispositivo). La hoja muestra el almacenamiento del dispositivo según `navigator.storage.estimate()`.
 - Apuntes dictados a la página de Clases correcta, fichas de personas con apodo/cumpleaños/profesor por materia.
 - Preguntas desde apuntes → Banco de preguntas, práctica con Dominio, resumen semanal → Resúmenes.
 - Progreso en vivo (streaming), sugerencias según el momento, micrófono en el editor de notas.
@@ -62,7 +63,7 @@ Este archivo es el contexto completo del proyecto; cualquier asistente (Claude, 
 
 ### Web (`index.html`, archivo único: HTML + CSS + JS sin build)
 - GitHub Pages desde `main`, raíz. Dominio **ellenkev.me** (`CNAME`). `_config.yml` excluye `CLAUDE.md`, `worker/`, `README.md`, `tests/` y `lib/LEEME.md`.
-- Librerías **alojadas en `lib/`** con la versión en la URL (`?v=`): Firebase compat 10.12.2, marked 12.0.2, DOMPurify 3.1.6, highlight.js 11.9.0 (esta se carga solo al abrir código). Para actualizar una: reemplazar el archivo, cambiar `?v=` en `index.html` y en `sw.js` (ver `lib/LEEME.md`). Fuentes: Lora (títulos), Figtree (texto), JetBrains Mono (código).
+- Librerías **alojadas en `lib/`** con la versión en la URL (`?v=`): Firebase compat 10.12.2, marked 12.0.2, DOMPurify 3.1.6, highlight.js 11.9.0 (esta se carga solo al abrir código). `jspdf.umd.min.js` 2.5.2 se carga solo al usar **Imagen a PDF**. Para actualizar una: reemplazar el archivo, cambiar `?v=` en `index.html` y en `sw.js` (ver `lib/LEEME.md`). Fuentes: Lora (títulos), Figtree (texto), JetBrains Mono (código).
 - **PWA**: `manifest.webmanifest` (standalone, colores Pizarra, accesos directos `?v=assistant` y `?v=panel`), íconos en `icons/` (192, 512, maskable, apple-touch, favicon; "B" con subrayado de tiza) y `sw.js` (caché `bitacora-v2`): la página va red primero y, sin red o tras 4 s, la última copia buena; `lib/`, íconos y fuentes se sirven de la copia guardada. Las notas sin conexión las maneja la persistencia de Firestore (solo con "Recordar en este dispositivo"; se borra al bloquear). Verificado sin errores con `Page.getInstallabilityErrors`.
 - Dictado global (`DICT`): un solo dictado que sigue activo al navegar dentro de Bitácora hasta que Kevin toca el micrófono o **Detener**; escribe en el borrador del chat o en la nota donde empezó (si la nota está cerrada, agrega las frases al final cada ~4 s con `Store.patch`). Barra "Dictando en …" con Ir y Detener sobre la navegación (flotante en escritorio). En Android usa `continuous=false` y reinicia la sesión tras cada frase (en modo continuo Chrome repetía frases) y además descarta repeticiones. Se pausa si la página se oculta y sigue al volver; con la pantalla apagada no funciona (límite de Chrome).
 - Navegación: barra inferior **Inicio · Archivos · Kell · Panel · Ajustes** (Kell es el botón central destacado, ícono `ICON.asistente`: ocho pétalos, `icono-petalos`); la barra lleva `position:relative; z-index:6` para que el círculo que sobresale quede por encima del contenido; en ≥900 px es riel lateral. `history.pushState` para que funcione el botón atrás de Android. **Deslizar a los lados** cambia de sección en ese orden (`TAB_ORDER`, `goTab`); no actúa en el editor, con una hoja abierta, sobre campos de texto ni sobre zonas con desplazamiento horizontal, y deja libres los 24 px de cada borde para el gesto atrás del sistema.
@@ -98,6 +99,7 @@ Modos: `private` (solo dueño), `read` (todos leen, editar exige PIN), `open` (t
 Modelo de datos (`items`):
 - Carpeta: `{type:'folder', name, parent|null, color, created, updated}`
 - Nota: `{type:'file', name, parent|null, format:'rich'|'md'|'code', lang?, content, created, updated}`; `rich` guarda HTML saneado con DOMPurify.
+- Imagen a PDF **no guarda nada en `items`**: el PDF se genera en el dispositivo y se descarga; no hay formato `pdf` en el modelo de datos. Firebase Storage se descartó el 29 nov porque exige el plan Blaze (con facturación/tarjeta) y el proyecto es Spark sin tarjeta; y guardar el PDF dentro de Bitácora (p. ej. partido en Firestore) también se descartó por decisión de Kevin ese mismo día: «solo en el dispositivo». Para borrar un PDF se usa el administrador de archivos del teléfono.
 - Portapapeles: documento fijo `clipboard` → `{type:'clip', text, history:[{text, at}] (máx. 10), updated}`.
 - `color` es `c0`…`c8` (tokens CSS por tema). Colores del editor como `var(--tc0..5)` y `var(--hc0..4)`.
 
