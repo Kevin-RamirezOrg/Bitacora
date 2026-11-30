@@ -215,10 +215,29 @@ def imagen_a_pdf(pg_):
         assert 'Filtro' not in hoja, hoja  # sin selector de filtro: las fotos van siempre en Original
         assert not pg.query_selector('.fmt:has-text("Documento")'), 'sin filtro Documento'
         assert not pg.query_selector('#pdfStorage'), 'la pantallita de almacenamiento ya no va en la hoja del PDF'
+        # Fase 2: selector de calidad con Media predeterminada; cambiar a Ligera se recuerda
+        assert pg.get_attribute('.fmt[data-q="media"]', 'aria-pressed') == 'true', 'Media es la calidad predeterminada'
+        assert pg.get_attribute('.fmt[data-q="alta"]', 'aria-pressed') == 'false'
+        pg.click('.fmt[data-q="ligera"]'); pg.wait_for_timeout(300)
+        assert pg.get_attribute('.fmt[data-q="ligera"]', 'aria-pressed') == 'true', 'Ligera queda marcada'
+        assert 'ideal para compartir' in pg.inner_text('.sheet'), 'junto al selector va la línea de uso de la calidad elegida'
+        assert pg.evaluate("localStorage.getItem('bitacora.pdfcalidad')") == 'ligera', 'la calidad se guarda en localStorage'
         with pg.expect_file_chooser() as fc: pg.click('text=Galería')
         fc.value.set_files(ruta); pg.wait_for_timeout(600)
         assert pg.query_selector('.pdf-thumb'), 'la foto elegida aparece en la lista de páginas'
         assert 'Página 1' in pg.inner_text('.sheet')
+        # Fase 2: editor de recorte — se abre, se arrastra una esquina y se aplica
+        pg.click('button[aria-label="Recortar la foto 1"]'); pg.wait_for_timeout(900)
+        assert 'Recortar foto 1' in pg.inner_text('.sheet'), pg.inner_text('.sheet')
+        assert pg.query_selector('.pdf-crop-wrap canvas'), 'el editor muestra la foto en un lienzo'
+        assert len(pg.query_selector_all('.pdf-crop-pt')) == 4, 'el editor tiene 4 esquinas arrastrables'
+        esquina = pg.query_selector('.pdf-crop-pt').bounding_box()
+        gx, gy = esquina['x'] + esquina['width'] / 2 + 6, esquina['y'] + esquina['height'] / 2 + 6  # se agarra un poco hacia adentro, como un dedo
+        pg.mouse.move(gx, gy)
+        pg.mouse.down(); pg.mouse.move(gx + 42, gy + 36, steps=5); pg.mouse.up()
+        pg.wait_for_timeout(300)
+        pg.click('.pdf-crop-btns button:has-text("Aplicar")'); pg.wait_for_timeout(900)
+        assert 'Recortada' in pg.inner_text('.sheet'), 'la miniatura marca la foto como recortada'
         with pg.expect_download(timeout=20000) as dl: pg.click('text=Crear PDF')
         assert dl.value.suggested_filename.endswith('.pdf'), dl.value.suggested_filename
         pg.wait_for_timeout(400)

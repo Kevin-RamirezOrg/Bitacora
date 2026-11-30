@@ -542,6 +542,14 @@ button.msg.yo[aria-expanded="true"]{border-color:var(--accent-ink)}
 .pdf-thumb .icon-btn{width:44px;height:44px}
 .pdf-thumb .icon-btn:disabled{opacity:.35}
 .pdf-prev{width:100%;max-height:300px;object-fit:contain;background:#fff;border-radius:var(--r-md);border:1.5px solid var(--line-strong)}
+.pdf-thumb .pdf-tacts{flex-wrap:wrap;justify-content:flex-end;max-width:92px}
+.pdf-crop-wrap{position:relative;width:100%;touch-action:none;border-radius:var(--r-md);overflow:hidden;background:#fff;border:1.5px solid var(--line-strong);line-height:0}
+.pdf-crop-wrap canvas{display:block;width:100%;height:auto}
+.pdf-crop-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.pdf-crop-pt{position:absolute;width:44px;height:44px;padding:0;border:none;background:transparent;transform:translate(-50%,-50%);touch-action:none;cursor:grab;z-index:2}
+.pdf-crop-pt::after{content:'';position:absolute;inset:14px;border-radius:50%;background:var(--accent);border:2.5px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.45)}
+.pdf-crop-btns{display:flex;gap:10px;margin-top:12px}
+.pdf-crop-btns .btn{flex:1}
 .edit-bar{margin:0 0 8px}
 .edit-bar span{flex:1}
 .cnt .pc{gap:10px}
@@ -807,6 +815,7 @@ const ICON = {
   image: sv('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5.5-5 3 2.5L17 11l3 3.5"/>'),
   camera: sv('<path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.2"/>'),
   rotate: sv('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>'),
+  crop: sv('<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>'),
   up: sv('<path d="M6 14l6-6 6 6"/>', 2.3),
   down: sv('<path d="M6 10l6 6 6-6"/>', 2.3),
   convert: sv('<path d="M4 7h13l-3-3M20 17H7l3 3"/>'),
@@ -2985,11 +2994,20 @@ async function audioStart(file, folder) {
 /* ================= Imagen a PDF =================
    El PDF se arma en el propio dispositivo (Canvas + jsPDF) y se descarga: no se guarda nada en
    Bitácora ni en la nube (decisión de Kevin, 29 nov: solo en el dispositivo). Para borrarlo basta
-   el administrador de archivos del teléfono. jsPDF se carga solo al usar la herramienta, como highlight.js. */
+   el administrador de archivos del teléfono. jsPDF se carga solo al usar la herramienta, como highlight.js.
+   Fase 2 (29 nov): calidad ajustable Alta/Media/Ligera y recorte de bordes por foto con corrección
+   de perspectiva. Sin OCR: la extracción de texto quedó aplazada por decisión de Kevin. */
 let jspdfP = null;
 const loadJsPdf = () => jspdfP || (jspdfP = new Promise((ok, no) => { if (window.jspdf?.jsPDF) return ok();
   const s = document.createElement('script'); s.src = 'lib/jspdf.umd.min.js?v=2.5.2'; s.onload = () => window.jspdf?.jsPDF ? ok() : no(new Error('jspdf')); s.onerror = () => { jspdfP = null; no(new Error('jspdf')); }; document.head.append(s); }));
-const PDFT = { fotos:[], name:'', estado:null, error:null, creando:false };
+/* Calidad del PDF (Fase 2): lado máximo de cada foto ya procesada y calidad JPEG al incrustarla.
+   Media es la de siempre (2000 px, 0.82) y la predeterminada. Se recuerda en localStorage. */
+const PDF_CALIDADES = {
+  alta:   { max:2600, q:0.90, sub:'Más detalle',  hint:'Alta: más detalle, el PDF pesa más.' },
+  media:  { max:2000, q:0.82, sub:'Equilibrio',   hint:'Media: buen equilibrio entre detalle y peso.' },
+  ligera: { max:1400, q:0.65, sub:'Pesa menos',   hint:'Ligera: pesa menos, ideal para compartir.' } };
+const PDFT = { fotos:[], name:'', estado:null, error:null, creando:false, calidad:'media' };
+try { const c = localStorage.getItem('bitacora.pdfcalidad'); if (c && PDF_CALIDADES[c]) PDFT.calidad = c; } catch {}
 function pdfPick() {
   PDFT.fotos.forEach(f => URL.revokeObjectURL(f.url)); PDFT.fotos = [];
   PDFT.estado = null; PDFT.error = null; PDFT.creando = false;
@@ -3001,7 +3019,7 @@ function pdfAddInput(camara) {
   const inp = camara ? h('input', { type:'file', accept:'image/*', capture:'environment', hidden:true })
                      : h('input', { type:'file', accept:'image/*', multiple:true, hidden:true });
   inp.onchange = () => { const fs = [...inp.files]; inp.remove();
-    fs.forEach(f => { if (f.type.startsWith('image/')) PDFT.fotos.push({ file:f, url:URL.createObjectURL(f), rot:0 }); });
+    fs.forEach(f => { if (f.type.startsWith('image/')) PDFT.fotos.push({ file:f, url:URL.createObjectURL(f), rot:0, crop:null }); });
     if (fs.length) { PDFT.error = null; pdfSheet(); } };
   document.body.append(inp); inp.click();
 }
@@ -3011,38 +3029,182 @@ function pdfSheet() {
   const src = h('div', { class:'pdf-src' },
     h('button', { class:'btn secondary', type:'button', onclick:() => pdfAddInput(false) }, ic('image'), 'Galería'),
     h('button', { class:'btn secondary', type:'button', onclick:() => pdfAddInput(true) }, ic('camera'), 'Cámara'));
+  const cal = h('div', { class:'fmts', role:'group', 'aria-label':'Calidad del PDF' });
+  Object.entries(PDF_CALIDADES).forEach(([k, v]) => {
+    cal.append(h('button', { class:'fmt', type:'button', 'data-q':k, 'aria-pressed':String(PDFT.calidad === k),
+      onclick:() => { PDFT.calidad = k; try { localStorage.setItem('bitacora.pdfcalidad', k); } catch {} pdfSheet(); } },
+      k[0].toUpperCase() + k.slice(1), h('small', { text:v.sub })));
+  });
   const list = h('div', { class:'pdf-thumbs' });
   PDFT.fotos.forEach((f, i) => {
     const acts = h('div', { class:'pdf-tacts' },
       h('button', { class:'icon-btn', 'aria-label':'Subir la foto ' + (i + 1), disabled: i === 0 || null, onclick:() => { [PDFT.fotos[i - 1], PDFT.fotos[i]] = [PDFT.fotos[i], PDFT.fotos[i - 1]]; pdfSheet(); } }, ic('up')),
       h('button', { class:'icon-btn', 'aria-label':'Bajar la foto ' + (i + 1), disabled: i === PDFT.fotos.length - 1 || null, onclick:() => { [PDFT.fotos[i + 1], PDFT.fotos[i]] = [PDFT.fotos[i], PDFT.fotos[i + 1]]; pdfSheet(); } }, ic('down')),
-      h('button', { class:'icon-btn', 'aria-label':'Girar la foto ' + (i + 1), onclick:() => { f.rot = (f.rot + 90) % 360; pdfSheet(); } }, ic('rotate')),
+      h('button', { class:'icon-btn', 'aria-label':'Girar la foto ' + (i + 1), onclick:() => { f.rot = (f.rot + 90) % 360; f._thumbK = null; pdfSheet(); } }, ic('rotate')),
+      h('button', { class:'icon-btn', 'aria-label':'Recortar la foto ' + (i + 1), onclick:() => pdfCropOpen(i) }, ic('crop')),
       h('button', { class:'icon-btn', 'aria-label':'Quitar la foto ' + (i + 1), onclick:() => { URL.revokeObjectURL(f.url); PDFT.fotos.splice(i, 1); pdfSheet(); } }, ic('trash')));
-    list.append(h('div', { class:'pdf-thumb' },
-      h('img', { src:f.url, alt:'', style: f.rot ? { transform:'rotate(' + f.rot + 'deg)' } : null }),
-      h('span', { class:'pdf-tinfo' }, h('b', { text:f.file.name || 'Foto ' + (i + 1) }), h('span', { text:'Página ' + (i + 1) })), acts));
+    const img = h('img', { src:f.url, alt:'', style: f.rot ? { transform:'rotate(' + f.rot + 'deg)' } : null });
+    if (f.crop) pdfThumbApply(f, img, 220);
+    list.append(h('div', { class:'pdf-thumb' }, img,
+      h('span', { class:'pdf-tinfo' }, h('b', { text:f.file.name || 'Foto ' + (i + 1) }), h('span', { text:'Página ' + (i + 1) + (f.crop ? ' · Recortada' : '') })), acts));
   });
   const preview = PDFT.fotos.length ? h('img', { class:'pdf-prev', src:PDFT.fotos[0].url, alt:'Vista previa de la primera página', style: PDFT.fotos[0].rot ? { transform:'rotate(' + PDFT.fotos[0].rot + 'deg)' } : null }) : null;
+  if (preview && PDFT.fotos[0].crop) pdfThumbApply(PDFT.fotos[0], preview, 900);
   openSheet({ title:'Imagen a PDF', confirm:'Crear PDF',
     body: [h('div', { class:'field' }, h('label', { for:'pdfName', text:'Nombre' }), name),
       h('div', { class:'field' }, h('label', { text:'Fotos' }), src),
       preview,
       PDFT.fotos.length ? list : h('p', { class:'sheet-p', text:'Elige fotos de la galería o toma fotos con la cámara. El orden de la lista es el orden de las páginas.' }),
+      h('div', { class:'field' }, h('label', { text:'Calidad' }), cal, h('p', { class:'sheet-p', text:PDF_CALIDADES[PDFT.calidad].hint })),
       h('p', { class:'sheet-p', text:'El PDF se guarda en tu dispositivo: se descarga al crearlo y no queda ninguna copia en Bitácora. Para borrarlo, usa el administrador de archivos de tu teléfono.' }),
       PDFT.estado ? h('p', { class:'sheet-p', id:'pdfEstado', role:'status', text:PDFT.estado }) : null,
       PDFT.error ? h('div', { class:'note-bar alert', role:'alert' }, h('span', { text:PDFT.error })) : null].filter(Boolean),
     onConfirm: () => pdfCrear() });
 }
 const pdfImgLoad = url => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = url; });
-async function pdfCanvas(foto) {
-  const im = await pdfImgLoad(foto.url);
-  const girada = foto.rot % 180 !== 0;
+/* Orden de proceso por foto: 1) rotación guardada (rot), 2) recorte con corrección de perspectiva
+   definido SOBRE la imagen ya rotada (crop, esquinas en coordenadas relativas 0-1 de la imagen
+   rotada), 3) escalado al lado máximo de la calidad elegida. El editor de recorte muestra la
+   imagen ya rotada, para que lo que se ve sea lo que sale. */
+function pdfRotCanvas(im, rot, maxSide) {
+  const girada = rot % 180 !== 0;
   let w = im.naturalWidth, hh = im.naturalHeight;
-  const esc = Math.min(1, 2000 / Math.max(w, hh)); w = Math.max(1, Math.round(w * esc)); hh = Math.max(1, Math.round(hh * esc));
+  const esc = Math.min(1, (maxSide || Infinity) / Math.max(w, hh)); w = Math.max(1, Math.round(w * esc)); hh = Math.max(1, Math.round(hh * esc));
   const cv = document.createElement('canvas'); cv.width = girada ? hh : w; cv.height = girada ? w : hh;
   const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
-  cx.translate(cv.width / 2, cv.height / 2); cx.rotate(foto.rot * Math.PI / 180); cx.drawImage(im, -w / 2, -hh / 2, w, hh);
+  cx.translate(cv.width / 2, cv.height / 2); cx.rotate(rot * Math.PI / 180); cx.drawImage(im, -w / 2, -hh / 2, w, hh);
   return cv;
+}
+function pdfScale(cv, maxSide) {
+  if (Math.max(cv.width, cv.height) <= maxSide) return cv;
+  const esc = maxSide / Math.max(cv.width, cv.height);
+  const out = document.createElement('canvas'); out.width = Math.max(1, Math.round(cv.width * esc)); out.height = Math.max(1, Math.round(cv.height * esc));
+  out.getContext('2d').drawImage(cv, 0, 0, out.width, out.height);
+  return out;
+}
+/* Homografía destino→origen por eliminación gaussiana (8 incógnitas): mapea el rectángulo de
+   salida (0,0)-(W,0)-(W,H)-(0,H) al cuadrilátero elegido en la foto (en píxeles). */
+function pdfHomografia(W, H, q) {
+  const d = [[0, 0], [W, 0], [W, H], [0, H]];
+  const A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = d[i], [X, Y] = q[i];
+    A.push([x, y, 1, 0, 0, 0, -X * x, -X * y]); b.push(X);
+    A.push([0, 0, 0, x, y, 1, -Y * x, -Y * y]); b.push(Y);
+  }
+  for (let c = 0; c < 8; c++) {
+    let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    if (Math.abs(A[p][c]) < 1e-12) return null;
+    [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]];
+    for (let r = 0; r < 8; r++) { if (r === c) continue; const f = A[r][c] / A[c][c];
+      for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; }
+  }
+  return A.map((fila, i) => b[i] / fila[i]);
+}
+const pdfHPoint = (H, x, y) => { const w = H[6] * x + H[7] * y + 1; return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w]; };
+/* Warp: deforma el cuadrilátero de crop a un rectángulo subdividiendo la salida en una malla y
+   dibujando cada triángulo con la transformación afín que le toca (aproximación estándar). */
+function pdfWarp(src, crop, maxSide) {
+  const q = crop.map(([x, y]) => [x * src.width, y * src.height]);
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let W = Math.max(2, Math.round((dist(q[0], q[1]) + dist(q[3], q[2])) / 2));
+  let H = Math.max(2, Math.round((dist(q[0], q[3]) + dist(q[1], q[2])) / 2));
+  const esc = Math.min(1, maxSide / Math.max(W, H)); W = Math.max(2, Math.round(W * esc)); H = Math.max(2, Math.round(H * esc));
+  const Hm = pdfHomografia(W, H, q); if (!Hm) return src;
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const cx = out.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+  const N = 18, pts = [];
+  for (let j = 0; j <= N; j++) { pts.push([]); for (let i = 0; i <= N; i++) pts[j].push(pdfHPoint(Hm, i * W / N, j * H / N)); }
+  const tri = (d0, d1, d2, s0, s1, s2) => {
+    /* Afín origen→destino, que es la que aplica drawImage: dx = a·x + b·y + e, dy = c·x + d·y + f
+       (Cramer sobre s0-s2 y s1-s2, con las diferencias de destino como término independiente). */
+    const ux = s0[0] - s2[0], uy = s0[1] - s2[1], vx = s1[0] - s2[0], vy = s1[1] - s2[1];
+    const den = ux * vy - uy * vx; if (!den) return;
+    const sux = d0[0] - d2[0], suy = d0[1] - d2[1], svx = d1[0] - d2[0], svy = d1[1] - d2[1];
+    const a = (sux * vy - uy * svx) / den, b = (ux * svx - sux * vx) / den;
+    const c = (suy * vy - uy * svy) / den, d = (ux * svy - suy * vx) / den;
+    const e = d2[0] - a * s2[0] - b * s2[1], f = d2[1] - c * s2[0] - d * s2[1];
+    /* El triángulo de recorte se expande un poco desde su centroide para solapar con los
+       vecinos y que no se vean las costuras de la malla; la afín sigue siendo la exacta. */
+    const gx = (d0[0] + d1[0] + d2[0]) / 3, gy = (d0[1] + d1[1] + d2[1]) / 3;
+    const exp = p => { const dx = p[0] - gx, dy = p[1] - gy, l = Math.hypot(dx, dy) || 1; return [p[0] + dx / l * 1.5, p[1] + dy / l * 1.5]; };
+    const [x0, x1, x2] = [exp(d0), exp(d1), exp(d2)];
+    cx.save(); cx.beginPath(); cx.moveTo(x0[0], x0[1]); cx.lineTo(x1[0], x1[1]); cx.lineTo(x2[0], x2[1]); cx.closePath(); cx.clip();
+    cx.setTransform(a, c, b, d, e, f);
+    cx.drawImage(src, 0, 0); cx.restore();
+  };
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const d00 = [i * W / N, j * H / N], d10 = [(i + 1) * W / N, j * H / N], d01 = [i * W / N, (j + 1) * H / N], d11 = [(i + 1) * W / N, (j + 1) * H / N];
+    tri(d00, d10, d11, pts[j][i], pts[j][i + 1], pts[j + 1][i + 1]);
+    tri(d00, d11, d01, pts[j][i], pts[j + 1][i + 1], pts[j + 1][i]);
+  }
+  return out;
+}
+async function pdfCanvas(foto) {
+  const im = await pdfImgLoad(foto.url);
+  const cal = PDF_CALIDADES[PDFT.calidad] || PDF_CALIDADES.media;
+  let cv = pdfRotCanvas(im, foto.rot, 0);
+  if (foto.crop) cv = pdfWarp(cv, foto.crop, cal.max);
+  return pdfScale(cv, cal.max);
+}
+/* Miniatura/vista previa con el recorte ya aplicado (el mismo warp, en pequeño), con caché. */
+async function pdfThumbApply(foto, imgEl, maxSide) {
+  const clave = JSON.stringify(foto.crop) + '|' + foto.rot;
+  try {
+    if (!foto._thumb || foto._thumbK !== clave) {
+      const im = await pdfImgLoad(foto.url);
+      foto._thumb = pdfWarp(pdfRotCanvas(im, foto.rot, 700), foto.crop, maxSide).toDataURL('image/jpeg', 0.7);
+      foto._thumbK = clave;
+    }
+    imgEl.src = foto._thumb; imgEl.style.transform = '';
+  } catch {}
+}
+/* Editor de recorte: la foto ya rotada a tamaño completo, 4 esquinas arrastrables sobre un
+   lienzo; fuera del cuadrilátero se atenúa. Restablecer = foto entera; Aplicar guarda el
+   cuadrilátero en foto.crop (o null si quedó la foto entera). */
+async function pdfCropOpen(i) {
+  const foto = PDFT.fotos[i]; if (!foto) return;
+  let srcCv;
+  try { srcCv = pdfRotCanvas(await pdfImgLoad(foto.url), foto.rot, 1600); }
+  catch { toast('No se pudo abrir la foto para recortar'); return; }
+  const entera = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  let pts = (foto.crop || entera).map(p => [...p]);
+  const wrap = h('div', { class:'pdf-crop-wrap' }); wrap.append(srcCv);
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg'); svg.setAttribute('class', 'pdf-crop-svg');
+  svg.setAttribute('viewBox', '0 0 ' + srcCv.width + ' ' + srcCv.height); svg.setAttribute('preserveAspectRatio', 'none');
+  const sombra = document.createElementNS(svgNS, 'path'); sombra.setAttribute('fill', 'rgba(0,0,0,.48)'); sombra.setAttribute('fill-rule', 'evenodd');
+  const borde = document.createElementNS(svgNS, 'polygon'); borde.setAttribute('fill', 'none'); borde.setAttribute('stroke', '#fff'); borde.setAttribute('stroke-width', Math.max(3, srcCv.width / 130));
+  svg.append(sombra, borde); wrap.append(svg);
+  const nombres = ['superior izquierda', 'superior derecha', 'inferior derecha', 'inferior izquierda'];
+  const handles = pts.map((p, k) => {
+    const b = h('button', { class:'pdf-crop-pt', type:'button', 'aria-label':'Esquina ' + nombres[k] });
+    b.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      try { b.setPointerCapture(e.pointerId); } catch {}
+      const mover = ev => { const r = wrap.getBoundingClientRect();
+        pts[k] = [Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))]; pintar(); };
+      const soltar = () => { window.removeEventListener('pointermove', mover); window.removeEventListener('pointerup', soltar); window.removeEventListener('pointercancel', soltar); };
+      window.addEventListener('pointermove', mover); window.addEventListener('pointerup', soltar); window.addEventListener('pointercancel', soltar);
+    });
+    wrap.append(b); return b;
+  });
+  const pintar = () => {
+    const W = srcCv.width, H = srcCv.height, poly = pts.map(([x, y]) => (x * W) + ',' + (y * H)).join(' ');
+    sombra.setAttribute('d', 'M0 0H' + W + 'V' + H + 'H0Z M' + pts.map(([x, y]) => (x * W) + ' ' + (y * H)).join(' L') + ' Z');
+    borde.setAttribute('points', poly);
+    handles.forEach((b, k) => { b.style.left = (pts[k][0] * 100) + '%'; b.style.top = (pts[k][1] * 100) + '%'; });
+  };
+  pintar();
+  const btns = h('div', { class:'pdf-crop-btns' },
+    h('button', { class:'btn secondary', type:'button', onclick:() => { pts = entera.map(p => [...p]); pintar(); } }, 'Restablecer'),
+    h('button', { class:'btn secondary', type:'button', onclick:() => pdfSheet() }, 'Cancelar'),
+    h('button', { class:'btn primary', type:'button', onclick:() => {
+      const esEntera = pts.every((p, k) => Math.abs(p[0] - entera[k][0]) < 0.001 && Math.abs(p[1] - entera[k][1]) < 0.001);
+      foto.crop = esEntera ? null : pts.map(p => [...p]); foto._thumbK = null; pdfSheet(); } }, 'Aplicar'));
+  openSheet({ title:'Recortar foto ' + (i + 1), body:[
+    h('p', { class:'sheet-p', text:'Arrastra las esquinas para encuadrar solo el documento. Al crear el PDF se endereza la perspectiva.' }),
+    wrap, btns] });
 }
 async function pdfCrear() {
   if (PDFT.creando) return false;
@@ -3052,6 +3214,7 @@ async function pdfCrear() {
     PDFT.estado = 'Preparando…'; pdfSheet();
     await loadJsPdf();
     const { jsPDF } = window.jspdf;
+    const cal = PDF_CALIDADES[PDFT.calidad] || PDF_CALIDADES.media;
     let doc = null;
     for (let i = 0; i < PDFT.fotos.length; i++) {
       PDFT.estado = 'Creando el PDF… página ' + (i + 1) + ' de ' + PDFT.fotos.length; pdfSheet();
@@ -3060,7 +3223,7 @@ async function pdfCrear() {
       if (!doc) doc = new jsPDF({ unit:'mm', format:'a4', orientation:orient }); else doc.addPage('a4', orient);
       const pw = doc.internal.pageSize.getWidth(), ph = doc.internal.pageSize.getHeight();
       const r = Math.min(pw / cv.width, ph / cv.height), dw = cv.width * r, dh = cv.height * r;
-      doc.addImage(cv.toDataURL('image/jpeg', 0.82), 'JPEG', (pw - dw) / 2, (ph - dh) / 2, dw, dh);
+      doc.addImage(cv.toDataURL('image/jpeg', cal.q), 'JPEG', (pw - dw) / 2, (ph - dh) / 2, dw, dh);
     }
     const blob = doc.output('blob');
     saveBlob((PDFT.name.trim() || 'Escaneo') + '.pdf', blob, 'application/pdf');
