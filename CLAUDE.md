@@ -34,7 +34,8 @@ Este archivo es el contexto completo del proyecto; cualquier asistente (Claude, 
 ### Publicado pero aún sin probar por Kevin con datos reales
 - **Imagen a PDF** (29 nov): desde Archivos → **+** → «Imagen a PDF»: fotos de galería o cámara, reordenar/girar/quitar, siempre en **Original** (sin filtros: Kevin quitó el filtro Documento el mismo 29 nov), PDF A4 generado en el dispositivo con jsPDF que **se descarga al dispositivo**; no queda copia en Bitácora (decisión de Kevin: solo en el dispositivo).
 - **Imagen a PDF — Fase 2** (29 nov): **calidad ajustable** Alta (lado máx. 2600 px, JPEG 0.90) / Media (2000 px, 0.82; la de siempre y la predeterminada) / Ligera (1400 px, 0.65, «ideal para compartir»), con la elección guardada en `localStorage bitacora.pdfcalidad`; y **recorte de bordes por foto** (`pdfCropOpen`): editor con las 4 esquinas arrastrables sobre la foto ya rotada, Restablecer/Cancelar/Aplicar, y al generar se aplica **corrección de perspectiva** con JS propio (`pdfWarp`: homografía destino→origen y malla de triángulos con afín origen→destino, sin librerías nuevas). **Recorte automático** (`pdfDetectCrop`, 29 nov): al abrir el editor en una foto sin recorte, propone las esquinas detectadas (nunca aplica solo: Kevin ajusta y pulsa Aplicar; botón **Detectar** para reintentar, y si la foto ya tenía recorte se respeta). Técnica con JS propio sobre la imagen ya rotada reducida a 400 px: grises → blur por caja → bordes Sobel con umbral adaptativo (percentil 98) → casco convexo de los píxeles de borde → simplificación a 4 vértices por menor área de triángulo; solo propone si hay confianza (área 15-95 %, ajuste al casco ≥ 70 %, ángulos 25-155°, apoyo de borde ≥ 45 % del perímetro); si no, abre con la foto entera sin error. Verificado con imágenes sintéticas en perspectiva (error máx. de esquina 0,018 en coordenadas relativas; casos negativos uniforme/ruido → sin propuesta). Límite: funciona mejor cuando la hoja contrasta con el fondo. Orden de proceso por foto: **rotación → recorte (definido sobre la imagen ya rotada; `crop` = 4 esquinas en coordenadas relativas 0-1, `null` = foto entera) → escalado según la calidad**. La miniatura y la vista previa muestran el warp ya aplicado (`pdfThumbApply`, con caché). El **OCR / extracción de texto a nota quedó explícitamente aplazado** por decisión de Kevin del 29 nov (omitido por ahora).
-- **Almacenamiento en Inicio** (29 nov): tarjeta compacta encima de Urgente que estima en el cliente el espacio de Firestore (plan Spark: 1 GiB) sumando el tamaño UTF-8 del texto de los `items` cargados más una sobrecarga fija por documento (`storageSection`, 128 B/doc); Firestore no expone el tamaño total a la app, por eso la tarjeta lo rotula como estimación.
+- **Almacenamiento en Inicio** (29 nov): tarjeta compacta encima de Urgente que estima en el cliente el espacio de Firestore (plan Spark: 1 GiB) sumando el tamaño UTF-8 del texto de los `items` cargados más una sobrecarga fija por documento (`storageSection`, 128 B/doc), y desde el 2 dic también el `storedBytes` de las fichas de archivo subido más 128 B por pedazo de `filedata`; Firestore no expone el tamaño total a la app, por eso la tarjeta lo rotula como estimación.
+- **Subir archivo** (2 dic, sin probar por Kevin con datos reales): desde Archivos → **+** → «Subir archivo» (solo el dueño; **reemplaza a «Transcribir un audio a nota»**, cuya opción y código cliente se retiraron — la ruta `/audio/transcribir` del Worker queda sin uso desde la web). Cualquier tipo de archivo, **tope 20 MB**: se lee en el cliente por bloques, se codifica en base64 y se parte en **pedazos de 700.000 caracteres** que se guardan en la colección aparte **`filedata`** (documentos `<fileId>_<idx>` con `{file, idx, data}`; acceso directo con el SDK, sin pasar por Store, para que la app no cargue los pedazos al abrir). Los pedazos se escriben en orden por lotes y la **ficha va al final** en `items` (`format:'archivo'`); si se cancela o algo falla, se borran los pedazos ya escritos y no queda ficha. En Archivos la ficha se ve con ícono según la extensión y subtítulo «EXT · tamaño»; **no se abre con el editor**: tocarla o «Abrir / descargar» en su menú trae los pedazos por su id en orden, reconstruye el Blob con su `mime` y lo abre en el visor si es PDF/texto/imagen o lo descarga si no (zip, etc.). Su menú no ofrece Copiar/Duplicar/Convertir/Exportar. **Eliminar borra la ficha y todos los pedazos** (también si el archivo está dentro de una carpeta eliminada). ⚠️ **`filedata` necesita reglas propias en Firestore** (las publicadas solo cubren `items` y `config/access`; sin reglas la colección queda denegada y la subida muestra el aviso): Kevin debe pegar el bloque de reglas completo de la sección Firebase. El respaldo JSON solo incluye las fichas, **no** los pedazos: un archivo restaurado desde respaldo quedaría incompleto.
 - Apuntes dictados a la página de Clases correcta, fichas de personas con apodo/cumpleaños/profesor por materia.
 - Preguntas desde apuntes → Banco de preguntas, práctica con Dominio, resumen semanal → Resúmenes.
 - Progreso en vivo (streaming), sugerencias según el momento, micrófono en el editor de notas.
@@ -77,7 +78,7 @@ Este archivo es el contexto completo del proyecto; cualquier asistente (Claude, 
 - Editor: pantalla completa, barra de formato abajo sobre el teclado. En texto enriquecido y Markdown, el primer botón es el **micrófono** (escribe donde está el cursor y muestra lo parcial en una franja).
 
 ### Firebase (proyecto `bitacora-c20b4`, plan Spark gratuito, sin tarjeta)
-- Firestore `us-east1`: colección `items` (carpetas, notas, portapapeles) y documento `config/access` (modo de acceso).
+- Firestore `us-east1`: colección `items` (carpetas, notas, portapapeles y fichas de archivos subidos), colección `filedata` (pedazos base64 de los archivos subidos; **pendiente de que Kevin publique sus reglas**, ver abajo) y documento `config/access` (modo de acceso).
 - Authentication correo/contraseña. Un solo dueño: UID `mOlFltUhUNQrTTxtIWuCFJzMCFI3`, correo identificador `matiaschushig23@gmail.com` (cambiado como administrador vía `accounts:update`; el UID no cambió). La contraseña es el **PIN**; la app solo pide el PIN.
 - La config web de Firebase está en `index.html` y es pública por diseño; la seguridad la dan las reglas.
 
@@ -96,11 +97,32 @@ service cloud.firestore {
   }
 }
 ```
+
+Reglas que Kevin debe publicar para `filedata` (bloque completo, listo para pegar en Firestore → Reglas; agrega el `match /filedata` con el mismo criterio que `items` en lectura y escritura solo del dueño, porque los pedazos son el contenido íntegro de sus archivos):
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function esDueno() { return request.auth != null && request.auth.uid == 'mOlFltUhUNQrTTxtIWuCFJzMCFI3'; }
+    function modo() { return get(/databases/$(database)/documents/config/access).data.mode; }
+    match /config/access { allow read: if true; allow write: if esDueno(); }
+    match /items/{id} {
+      allow read:  if esDueno() || modo() in ['read', 'open'];
+      allow write: if esDueno() || modo() == 'open';
+    }
+    match /filedata/{id} {
+      allow read:  if esDueno() || modo() in ['read', 'open'];
+      allow write: if esDueno();
+    }
+  }
+}
+```
 Modos: `private` (solo dueño), `read` (todos leen, editar exige PIN), `open` (todos leen y editan). Cambiar de modo exige el PIN. Si se agregan colecciones, actualizar las reglas y avisarle a Kevin para que las publique.
 
 Modelo de datos (`items`):
 - Carpeta: `{type:'folder', name, parent|null, color, created, updated}`
 - Nota: `{type:'file', name, parent|null, format:'rich'|'md'|'code', lang?, content, created, updated}`; `rich` guarda HTML saneado con DOMPurify.
+- Archivo subido (ficha): `{type:'file', name (con extensión), parent|null, format:'archivo', ext, mime, size (bytes originales), chunks (nº de pedazos), storedBytes (largo total del base64), created, updated}`. El contenido no va en `items`: va partido en la colección `filedata`, documentos con id determinista `<fileId>_<idx>` y campos `{file, idx, data}` (pedazos de 700.000 caracteres de base64, en orden por `idx`).
 - Imagen a PDF **no guarda nada en `items`**: el PDF se genera en el dispositivo y se descarga; no hay formato `pdf` en el modelo de datos. Firebase Storage se descartó el 29 nov porque exige el plan Blaze (con facturación/tarjeta) y el proyecto es Spark sin tarjeta; y guardar el PDF dentro de Bitácora (p. ej. partido en Firestore) también se descartó por decisión de Kevin ese mismo día: «solo en el dispositivo». Para borrar un PDF se usa el administrador de archivos del teléfono.
 - Portapapeles: documento fijo `clipboard` → `{type:'clip', text, history:[{text, at}] (máx. 10), updated}`.
 - `color` es `c0`…`c8` (tokens CSS por tema). Colores del editor como `var(--tc0..5)` y `var(--hc0..4)`.
@@ -138,7 +160,7 @@ Rutas privadas: `POST /voz/tts` (`{texto, voz}`), `POST /asistente/recortar`, `D
 
 **Editar, regenerar, copiar y borrar**: las acciones completas (Leer, Copiar, Regenerar, 👍/👎, Borrar) se ven solo bajo la **última** respuesta; en las anteriores aparecen al tocar el mensaje. Deshacer siempre queda visible junto a lo guardado. El nombre del modelo solo se muestra si respondió el respaldo o cambió respecto del mensaje anterior. Las respuestas dibujan su Markdown (saneado con DOMPurify); al tocar un mensaje propio, Copiar, Editar y Borrar. Regenerar/editar llaman a `POST /asistente/recortar` (primero con `simular:true` para pedir confirmación si hay cambios en Notion o mensajes posteriores) que **deshace en Notion** lo creado desde ese turno, borra esos mensajes y luego se reenvía el texto. Borrar (`DELETE /asistente/mensaje?id=`) quita la pregunta y su respuesta del historial, pero no toca Notion. En chat temporal se hace lo mismo en la página con `/asistente/deshacer {datos}`.
 
-**Audio a nota** (`worker/src/audio.js`, `POST /audio/transcribir`): desde el **+** de Archivos → "Transcribir un audio a nota". La app sube el archivo (máx. 95 MB por el límite de 100 MB del Worker gratuito) con XHR para mostrar el porcentaje y pide `navigator.wakeLock` para que no se apague la pantalla. El Worker lo reenvía sin copiarlo en memoria (`FixedLengthStream`) a la Files API de Gemini, espera a que quede `ACTIVE`, transcribe con el primer modelo Gemini de la configuración (o `gemini-3.5-flash-lite`) en párrafos con marcas `[mm:ss]` y borra el archivo de Google. Responde en NDJSON. La nota se crea como texto enriquecido "Transcripción · nombre" en la carpeta elegida; si el texto se corta (`MAX_TOKENS`) lo avisa al final.
+**Audio a nota** (`worker/src/audio.js`, `POST /audio/transcribir`): **retirada de la web el 2 dic** por decisión de Kevin — la opción «Transcribir un audio a nota» y su código cliente (`audioPick`/`audioStart`/…) se eliminaron y la opción «Subir archivo» ocupa su lugar en la hoja de Nueva nota. La ruta del Worker **queda sin uso desde la web** (el Worker no se tocó). Así funcionaba: la app subía el archivo (máx. 95 MB por el límite de 100 MB del Worker gratuito) con XHR, el Worker lo reenviaba a la Files API de Gemini, transcribía con marcas `[mm:ss]` y la nota se creaba como texto enriquecido "Transcripción · nombre". Las notas de transcripción ya creadas quedan como notas normales.
 
 **Voz** (9 nov):
 - Ajustes → **Voz** (`vozSheet`, `localStorage` `bitacora.voz` = `{motor:'sistema'|'gemini', sysVoice, rate, pitch, gem}`): voz del sistema (`speechSynthesis`, voces `es-*` que exponga Chrome; más voces se instalan en Android → Accesibilidad → Texto a voz) o Gemini (30 voces predefinidas, por defecto Kore), velocidad, tono (solo sistema) y Probar. Si Gemini falla o se queda sin cuota (429), usa la del sistema y avisa una vez.

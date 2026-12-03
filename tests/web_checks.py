@@ -316,9 +316,55 @@ def almacenamiento_en_inicio(pg_):
         txt = pg.inner_text('#screen')
         assert 'Almacenamiento' in txt, txt
         assert 'de 1 GiB' in txt and 'quedan unos' in txt, txt  # cifras contra el 1 GiB de Firestore (Spark)
-        assert 'Estimación según tus notas cargadas' in txt, txt
+        assert 'Estimación según tus notas y archivos cargados' in txt, txt
         assert txt.index('Almacenamiento') < txt.index('Urgente'), 'la tarjeta va arriba de Urgente'
         assert pg.query_selector('.sec .prog'), 'la tarjeta lleva su barra de progreso'
+        assert not pg.errs, pg.errs
+
+@check
+def subir_archivo(pg_):
+    import os, tempfile, time
+    datos = bytes((i * 7 + 13) % 256 for i in range(1572864))  # 1,5 MB: base64 de 2.000.000 chars → 3 pedazos de 700.000
+    ruta = os.path.join(tempfile.gettempdir(), 'archivo-prueba.bin')
+    open(ruta, 'wb').write(datos)
+    with abrir() as pg:
+        pg.click('.tab[data-view="files"]'); pg.wait_for_timeout(300)
+        pg.click('.fab'); pg.wait_for_timeout(400)
+        hoja = pg.inner_text('.sheet')
+        assert 'Subir archivo' in hoja, hoja
+        assert 'Transcribir un audio a nota' not in hoja, 'la opción de audio a nota debe desaparecer de Nueva nota'
+        with pg.expect_file_chooser() as fc: pg.click('text=Subir archivo')
+        fc.value.set_files(ruta)
+        ficha = None
+        for _ in range(60):
+            pg.wait_for_timeout(500)
+            ficha = pg.evaluate("Object.entries(window.__items || {}).find(([,v]) => v && v.format === 'archivo') || null")
+            if ficha: break
+        assert ficha, 'la ficha del archivo debe crearse en items al terminar la subida'
+        fid, fv = ficha
+        assert fv['name'] == 'archivo-prueba.bin' and fv['size'] == len(datos), fv
+        assert fv['chunks'] >= 3, fv
+        assert pg.evaluate("Object.keys(window.__filedata || {}).length") == fv['chunks'], 'todos los pedazos quedan en filedata'
+        assert pg.evaluate("Object.keys(window.__filedata || {}).every(k => k.startsWith(%s))" % json.dumps(fid + '_')), 'los pedazos usan ids deterministas <ficha>_<idx>'
+        assert pg.evaluate("Object.values(window.__items || {}).every(v => !(v && 'file' in v && 'data' in v))"), 'ningún pedazo debe quedar en items'
+        total = pg.evaluate("Object.values(window.__filedata || {}).reduce((a,d) => a + d.data.length, 0)")
+        assert total == fv['storedBytes'], (total, fv['storedBytes'])
+        pg.wait_for_timeout(600)
+        # Abrirlo reconstruye el archivo: como es .bin se descarga, con el tamaño y el contenido exactos
+        with pg.expect_download(timeout=20000) as dl: pg.click('text=archivo-prueba.bin')
+        destino = os.path.join(tempfile.gettempdir(), 'archivo-descargado.bin')
+        dl.value.save_as(destino)
+        assert open(destino, 'rb').read() == datos, 'el archivo reconstruido debe ser idéntico al subido'
+        # Su menú no ofrece Duplicar ni Convertir (no es una nota)
+        pg.click('[aria-label="Opciones de archivo-prueba.bin"]'); pg.wait_for_timeout(400)
+        menu = pg.inner_text('.sheet')
+        assert 'Abrir / descargar' in menu, menu
+        assert 'Duplicar' not in menu and 'Convertir' not in menu, menu
+        # Eliminarlo borra la ficha y todos los pedazos
+        pg.click('.sheet .act.danger'); pg.wait_for_timeout(400)
+        pg.click('.sheet-f .btn.danger'); pg.wait_for_timeout(800)
+        assert not pg.evaluate("Object.values(window.__items || {}).some(v => v && v.format === 'archivo')"), 'la ficha debe desaparecer'
+        assert pg.evaluate("Object.keys(window.__filedata || {}).length") == 0, 'todos los pedazos deben borrarse'
         assert not pg.errs, pg.errs
 
 if __name__ == '__main__':

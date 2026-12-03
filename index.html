@@ -811,6 +811,8 @@ const ICON = {
   palette: sv('<path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.5 0-1.2-1-1.5-1-2.5s.8-1.5 2-1.5H17a4 4 0 0 0 4-4c0-4.4-4-8.5-9-8.5z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10" cy="7" r="1.2" fill="currentColor"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor"/>'),
   dup: sv('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/><path d="M14 11v6M11 14h6"/>'),
   download: sv('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
+  archive: sv('<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>'),
+  film: sv('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16M3 9h5M3 15h5M16 9h5M16 15h5"/>'),
   upload: sv('<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>'),
   image: sv('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5.5-5 3 2.5L17 11l3 3.5"/>'),
   camera: sv('<path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.2"/>'),
@@ -1167,10 +1169,10 @@ function modeNote() {
   if (!msg) return null;
   return h('div',{class:'note-bar'+(alert?' alert':''),role:'status'}, h('span',{text:msg}), act ? h('button',{class:'link',onclick:act[1],text:act[0]}) : null);
 }
-const fmtIcon = it => ICON[FORMATS[it.format]?.icon || 'doc'];
+const fmtIcon = it => it.format === 'archivo' ? ICON[archivoIcon(it.ext || fileExtOf(it.name))] : ICON[FORMATS[it.format]?.icon || 'doc'];
 const fmtSize = b => { if (b == null || isNaN(b)) return ''; if (b < 1024) return b + ' B'; if (b < 1048576) return (b/1024).toFixed(b < 10240 ? 1 : 0) + ' KB'; if (b < 1073741824) return (b/1048576).toFixed(1) + ' MB'; return (b/1073741824).toFixed(1) + ' GB'; };
 function fileRow(id, it, opts={}) {
-  const sub = opts.sub ?? (it.format==='code' ? langInfo(it.lang)[1] : FORMATS[it.format]?.label);
+  const sub = opts.sub ?? (it.format==='archivo' ? ((it.ext || 'archivo').toUpperCase() + ' · ' + fmtSize(it.size)) : it.format==='code' ? langInfo(it.lang)[1] : FORMATS[it.format]?.label);
   const row = h('div',{class:'row',role:'button',tabindex:'0', onclick:()=>openFile(id), onkeydown:e=>{ if(e.key==='Enter') openFile(id); }},
     h('span',{class:'row-ic',html:fmtIcon(it),style:{'--fc':colorVar(it.color) || colorVar(get(it.parent)?.color) || 'var(--ink-2)'}}),
     h('span',{class:'row-t'}, h('b',{text:it.name}), h('span',{text:sub})),
@@ -1196,14 +1198,15 @@ const TE = new TextEncoder();
 function storageSection() {
   let used = 0;
   const suma = v => { if (typeof v === 'string') used += TE.encode(v).length; else if (Array.isArray(v)) v.forEach(suma); else if (v && typeof v === 'object') Object.values(v).forEach(suma); };
-  S.items.forEach(v => { suma(v); used += FS_DOC_EXTRA; });
+  S.items.forEach(v => { suma(v); used += FS_DOC_EXTRA;
+    if (v && v.format === 'archivo') used += (v.storedBytes || 0) + (v.chunks || 0) * FS_DOC_EXTRA; }); // los pedazos viven en filedata: se suman desde la ficha
   const n = files().length;
   const pct = Math.min(100, used / FS_QUOTA * 100);
   const pctTxt = pct < 0.01 ? 'menos del 0.01 %' : pct.toFixed(2) + ' %';
   const card = h('div', { class:'hoy-card' },
     h('h3', { text:'Usado ' + fmtSize(used) + ' de 1 GiB · quedan unos ' + fmtSize(Math.max(0, FS_QUOTA - used)) }),
     h('div', { class:'prog', role:'progressbar', 'aria-label':'Espacio usado de Firestore', 'aria-valuemin':'0', 'aria-valuemax':'100', 'aria-valuenow':String(Math.round(pct * 100) / 100) }, h('i', { style:{ width:(used ? Math.max(pct, 0.5) : 0) + '%' } })),
-    h('p', { class:'sub', text:pctTxt + ' · ' + n + ' nota' + (n === 1 ? '' : 's') + '. Estimación según tus notas cargadas; Firestore no muestra el total exacto a la app.' }));
+    h('p', { class:'sub', text:pctTxt + ' · ' + n + ' nota' + (n === 1 ? '' : 's') + '. Estimación según tus notas y archivos cargados; Firestore no muestra el total exacto a la app.' }));
   return h('section', { class:'sec' }, h('div', { class:'sec-h' }, h('h2', { text:'Almacenamiento' })), card);
 }
 
@@ -2914,7 +2917,7 @@ function createSheet(folder = S.view==='files' ? S.folder : null) {
     act('folder','Nueva carpeta',()=>folderSheet(folder)),
     act('paste','Guardar en el portapapeles',()=>clipEdit(true)),
     act('image','Imagen a PDF',()=>pdfPick()),
-    S.isOwner ? act('upload','Transcribir un audio a nota',()=>audioPick(loc.value || folder)) : null);
+    S.isOwner ? act('upload','Subir archivo',()=>uploadPick(loc.value || folder)) : null);
   openSheet({ title:'Nueva nota', confirm:'Crear nota', focus:name,
     body:[h('div',{class:'field'}, h('label',{for:'fName',text:'Nombre'}), name), h('div',{class:'field'}, h('label',{text:'Formato'}), fm), langF, h('div',{class:'field'}, h('label',{for:'locSel',text:'Carpeta'}), loc), extra],
     onConfirm: () => { const n = name.value.trim() || 'Sin título'; const id = uid(); const p = loc.value || null;
@@ -2922,73 +2925,125 @@ function createSheet(folder = S.view==='files' ? S.folder : null) {
       if (fmt==='code') data.lang = lang.value;
       Store.set(id, data); closeSheet().then(()=>openFile(id)); return false; } });
 }
-// Audio → note: the recording goes to the Worker, Gemini transcribes it and the text becomes a new note.
-const AUDIO_MAX = 95 * 1024 * 1024;
-const AUDIO_EXT = { m4a:'audio/x-m4a', mp3:'audio/mpeg', wav:'audio/wav', ogg:'audio/ogg', oga:'audio/ogg', opus:'audio/opus', aac:'audio/aac', flac:'audio/flac', webm:'audio/webm', mp4:'audio/mp4', aiff:'audio/aiff' };
-const AUDIO = { job:null };
-function audioPick(folder) {
-  if (AUDIO.job) { audioSheet(); return; }
-  const inp = h('input',{type:'file',accept:'audio/*,.m4a,.mp3,.wav,.ogg,.opus,.aac,.flac,.webm',hidden:true});
-  inp.onchange = () => { const f = inp.files[0]; inp.remove(); if (f) audioStart(f, folder || null); };
+/* ================= Subir archivo =================
+   Reemplaza a «Transcribir un audio a nota» (retirada el 2 dic por decisión de Kevin; la ruta
+   /audio/transcribir del Worker queda sin uso desde la web). El archivo NO cabe en un documento
+   de Firestore (tope 1 MiB), así que se parte en pedazos de base64 que viven en la colección
+   aparte `filedata` (acceso directo, sin pasar por Store/items: así la app no carga los pedazos
+   al abrir, solo la ficha). La ficha sí va en items: {type:'file', format:'archivo', name, parent,
+   ext, mime, size, chunks, storedBytes, created, updated}. `filedata` necesita sus propias reglas
+   en Firestore (ver CLAUDE.md); si aún no están publicadas, la subida falla con permiso denegado
+   y se avisa con el paso a seguir, sin dejar pedazos huérfanos. */
+const UP_MAX = 20 * 1024 * 1024; // 20 MB por archivo
+const UP_CHUNK = 700000; // caracteres de base64 por documento de filedata
+const UP_LOTE = 8; // pedazos por lote al subir (cada uno pesa ~700 KB)
+const UP = { job:null };
+const filedataCol = fdb.collection('filedata');
+const fileExtOf = name => { const m = String(name || '').match(/\.([A-Za-z0-9]{1,10})$/); return m ? m[1].toLowerCase() : ''; };
+const archivoIcon = ext => ext === 'pdf' ? 'doc'
+  : ['zip','rar','7z','tar','gz','tgz'].includes(ext) ? 'archive'
+  : ['txt','md','log','csv'].includes(ext) ? 'md'
+  : ['png','jpg','jpeg','gif','webp','svg','bmp','avif'].includes(ext) ? 'image'
+  : ['mp3','m4a','wav','ogg','oga','opus','aac','flac'].includes(ext) ? 'speaker'
+  : ['mp4','webm','mov','mkv','avi'].includes(ext) ? 'film' : 'doc';
+function bytesB64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+function b64Bytes(b64, size) { const out = new Uint8Array(size); let o = 0;
+  for (let i = 0; i < b64.length; i += 524288) { const bin = atob(b64.slice(i, i + 524288)); for (let k = 0; k < bin.length && o < size; k++) out[o++] = bin.charCodeAt(k); }
+  return out.subarray(0, o); }
+async function filedataBorrar(fileId, chunks) {
+  for (let i = 0; i < chunks; i += 400) { const b = fdb.batch();
+    for (let k = i; k < Math.min(chunks, i + 400); k++) b.delete(filedataCol.doc(fileId + '_' + k));
+    await b.commit(); }
+}
+function uploadPick(folder) {
+  if (UP.job) { uploadSheet(); return; }
+  const inp = h('input',{type:'file',hidden:true});
+  inp.onchange = () => { const f = inp.files[0]; inp.remove(); if (f) uploadStart(f, folder || null); };
   document.body.append(inp); closeSheet().then(() => inp.click());
 }
-function audioSheet() {
-  const j = AUDIO.job; if (!j) return;
-  const bar = h('div',{class:'prog',role:'progressbar','aria-label':'Progreso','aria-valuemin':'0','aria-valuemax':'100','aria-valuenow':String(j.pct || 0)}, h('i',{style:{width:(j.subido ? 100 : j.pct || 0) + '%'}}));
-  openSheet({ title:'Transcribir audio', cancel:'Seguir en segundo plano', confirm: j.error ? 'Cerrar' : null,
-    body:[h('p',{class:'sheet-p'}, h('b',{text:j.nombre}), ` · ${(j.size / 1048576).toFixed(1)} MB`),
-      j.error ? h('div',{class:'note-bar alert',role:'alert'}, h('span',{text:j.error})) : h('p',{class:'sheet-p',id:'audioEtapa',role:'status',text:j.etapa}),
-      j.error ? null : bar,
-      h('p',{class:'msg-meta',text:'Deja Bitácora abierta y la pantalla encendida hasta que termine; al terminar se abre la nota. El audio pasa por Gemini (Google) y se borra de allí al final.'})].filter(Boolean),
-    onConfirm: () => { AUDIO.job = null; } });
+function uploadSheet() {
+  const j = UP.job; if (!j) return;
+  const bar = h('div',{class:'prog',role:'progressbar','aria-label':'Progreso de subida','aria-valuemin':'0','aria-valuemax':'100','aria-valuenow':String(j.pct || 0)}, h('i',{style:{width:(j.pct || 0) + '%'}}));
+  const cancelar = j.error ? null : h('button',{class:'btn secondary',onclick:()=>{ j.cancel = true; j.etapa = 'Cancelando…'; uploadPaint(); },text:'Cancelar subida'});
+  openSheet({ title:'Subir archivo', cancel:'Seguir en segundo plano', confirm: j.error ? 'Cerrar' : null,
+    body:[h('p',{class:'sheet-p'}, h('b',{text:j.nombre}), ' · ' + fmtSize(j.size)),
+      j.error ? h('div',{class:'note-bar alert',role:'alert'}, h('span',{text:j.error})) : h('p',{class:'sheet-p',id:'upEtapa',role:'status',text:j.etapa}),
+      j.error ? null : bar, cancelar,
+      h('p',{class:'msg-meta',text:'El archivo se guarda partido en pedazos dentro de Bitácora. Deja la app abierta hasta que termine.'})].filter(Boolean),
+    onConfirm: () => { UP.job = null; } });
 }
-function audioPaint() {
-  const j = AUDIO.job; const e = $('#audioEtapa'); if (!j || !e) return;
-  e.textContent = j.etapa; const b = document.querySelector('.prog'); if (b) { const v = j.subido ? 100 : j.pct || 0; b.setAttribute('aria-valuenow', String(v)); b.firstChild.style.width = v + '%'; }
+function uploadPaint() {
+  const j = UP.job; const e = $('#upEtapa'); if (!j || !e) return;
+  e.textContent = j.etapa; const b = document.querySelector('.sheet .prog'); if (b) { b.setAttribute('aria-valuenow', String(j.pct || 0)); b.firstChild.style.width = (j.pct || 0) + '%'; }
 }
-async function audioStart(file, folder) {
-  const ext = (file.name.split('.').pop() || '').toLowerCase();
-  const mime = AUDIO_EXT[ext] || (file.type.startsWith('audio/') || file.type.startsWith('video/') ? file.type : '');
-  if (!mime) { toast('Ese archivo no parece un audio (usa m4a, mp3, wav, ogg, aac o webm).'); return; }
-  if (file.size > AUDIO_MAX) { toast('El audio supera 95 MB. Grábalo en calidad estándar o divídelo en partes.'); return; }
-  const user = auth.currentUser; if (!user || user.uid !== OWNER_UID) { toast('Ingresa con tu PIN para continuar.'); return; }
-  const j = AUDIO.job = { nombre:file.name, size:file.size, pct:0, etapa:'Subiendo el audio… 0 %' };
-  audioSheet();
-  let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
-  const done = (err) => { try { lock?.release(); } catch {}
-    if (err) { j.error = err; if (AUDIO.job === j && $('#audioEtapa')) audioSheet(); else { toast('No se pudo transcribir: ' + err); AUDIO.job = null; } } };
+async function uploadStart(file, folder) {
+  if (file.size > UP_MAX) { toast('«' + file.name + '» pesa ' + fmtSize(file.size) + ' y el máximo por archivo es 20 MB.'); return; }
+  if (!file.size) { toast('Ese archivo está vacío.'); return; }
+  const id = uid();
+  const j = UP.job = { id, nombre:file.name, size:file.size, pct:0, etapa:'Leyendo el archivo…', cancel:false, escritos:0, total:0 };
+  uploadSheet();
   try {
-    const token = await user.getIdToken();
-    const fin = await new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest(); let seen = 0, result = null, failed = null;
-      const lines = () => { const t = xhr.responseText; let i;
-        while ((i = t.indexOf('\n', seen)) >= 0) { const l = t.slice(seen, i); seen = i + 1; if (!l.trim()) continue;
-          let o; try { o = JSON.parse(l); } catch { continue; }
-          if (o.etapa) { j.etapa = o.etapa; audioPaint(); } else if (o.fin) result = o.fin; else if (o.error) failed = o.error; } };
-      xhr.open('POST', WORKER_URL + '/audio/transcribir?nombre=' + encodeURIComponent(file.name.slice(0, 100)));
-      xhr.setRequestHeader('Authorization', 'Bearer ' + token); xhr.setRequestHeader('Content-Type', mime); xhr.setRequestHeader('Accept', 'application/x-ndjson');
-      xhr.upload.onprogress = e => { if (e.lengthComputable) { j.pct = Math.round(e.loaded / e.total * 100); j.etapa = `Subiendo el audio… ${j.pct} %`; audioPaint(); } };
-      xhr.upload.onload = () => { j.subido = true; j.etapa = 'Enviando a Gemini…'; audioPaint(); };
-      xhr.onprogress = lines;
-      xhr.onload = () => {
-        if (xhr.status !== 200) { let m = 'El Worker respondió ' + xhr.status; try { m = JSON.parse(xhr.responseText).error || m; } catch {} reject(new Error(m)); return; }
-        lines(); seen = xhr.responseText.length;
-        const rest = xhr.responseText.split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
-        if (!result) result = rest.find(o => o.fin)?.fin || null; if (!failed && !result) failed = rest.find(o => o.error)?.error || null;
-        if (failed) reject(new Error(failed)); else if (result) resolve(result); else reject(new Error('La respuesta se cortó.')); };
-      xhr.onerror = () => reject(new Error('Se perdió la conexión con el Worker.'));
-      xhr.send(file);
-    });
-    // Paragraphs with their [mm:ss] mark in bold.
-    const esc = t => t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    const html = fin.texto.split(/\n+/).map(l => l.trim()).filter(Boolean)
-      .map(l => { const m = l.match(/^\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(.*)$/); return m ? `<p><b>[${m[1]}]</b> ${esc(m[2])}</p>` : `<p>${esc(l)}</p>`; }).join('')
-      + (fin.incompleta ? '<p><i>La transcripción quedó incompleta: el audio es demasiado largo para una sola respuesta. Divide el audio y transcribe el resto.</i></p>' : '');
-    const id = uid(); const base = file.name.replace(/\.[^.]+$/, '');
-    await Store.set(id, { type:'file', name:'Transcripción · ' + base, parent: folder && get(folder) ? folder : null, format:'rich', content:html, created:Date.now(), updated:Date.now() });
-    done(); const open = AUDIO.job === j && !!$('#audioEtapa'); AUDIO.job = null; onData();
-    if (open) closeSheet().then(() => openFile(id)); else toast('Transcripción lista: ' + base);
-  } catch (e) { done(e.message); }
+    // Leer y codificar por bloques (393216 es múltiplo de 3: el base64 de cada bloque se concatena limpio).
+    const SLICE = 393216; let buf = ''; const pedazos = [];
+    for (let off = 0; off < file.size; off += SLICE) {
+      if (j.cancel) throw new Error('__cancel__');
+      const u8 = new Uint8Array(await file.slice(off, off + SLICE).arrayBuffer());
+      buf += bytesB64(u8);
+      while (buf.length >= UP_CHUNK) { pedazos.push(buf.slice(0, UP_CHUNK)); buf = buf.slice(UP_CHUNK); }
+    }
+    if (buf) pedazos.push(buf);
+    j.total = pedazos.length;
+    const storedBytes = pedazos.reduce((a, p) => a + p.length, 0);
+    // Escribir los pedazos en orden, por lotes; la ficha va al final (si algo falla, no queda ficha).
+    for (let i = 0; i < pedazos.length; i += UP_LOTE) {
+      if (j.cancel) throw new Error('__cancel__');
+      const b = fdb.batch();
+      pedazos.slice(i, i + UP_LOTE).forEach((data, k) => b.set(filedataCol.doc(id + '_' + (i + k)), { file:id, idx:i + k, data }));
+      await b.commit();
+      j.escritos = Math.min(pedazos.length, i + UP_LOTE);
+      j.pct = Math.round(j.escritos / pedazos.length * 100);
+      j.etapa = 'Subiendo… ' + j.escritos + ' de ' + pedazos.length + ' pedazos';
+      uploadPaint();
+    }
+    await Store.set(id, { type:'file', format:'archivo', name:file.name, parent: folder && get(folder) ? folder : null,
+      ext:fileExtOf(file.name), mime:file.type || 'application/octet-stream', size:file.size, chunks:pedazos.length, storedBytes, created:Date.now(), updated:Date.now() });
+    const abierto = UP.job === j && !!$('#upEtapa');
+    UP.job = null; onData();
+    if (abierto) closeSheet();
+    toast('Archivo subido: ' + file.name);
+  } catch (e) {
+    await filedataBorrar(id, j.escritos || 0).catch(() => {});
+    if (UP.job !== j) return;
+    if (e && e.message === '__cancel__') { UP.job = null; closeSheet(); toast('Subida cancelada; no se guardó nada.'); return; }
+    console.error(e);
+    j.error = (e && e.code === 'permission-denied')
+      ? 'Firestore rechazó la subida: falta publicar las reglas de la colección «filedata» en Firebase Console (Firestore → Reglas). Pega las reglas nuevas de CLAUDE.md y vuelve a intentarlo. No quedó ningún pedazo guardado.'
+      : 'No se pudo subir el archivo (' + ((e && (e.code || e.message)) || 'error') + '). No se guardó nada.';
+    if (sheetEl) uploadSheet(); else { toast(j.error); UP.job = null; }
+  }
+}
+async function fileOpen(id) {
+  const it = get(id); if (!it || it.format !== 'archivo') return;
+  const total = it.chunks || 0;
+  toast('Cargando «' + it.name + '»…');
+  try {
+    let b64 = '';
+    for (let i = 0; i < total; i++) {
+      const d = await filedataCol.doc(id + '_' + i).get();
+      if (!d.exists) throw new Error('falta el pedazo ' + (i + 1) + ' de ' + total + ': el archivo está incompleto');
+      b64 += d.data().data;
+      if (total > 4 && (i % 5 === 4 || i === total - 1)) toast('Cargando «' + it.name + '»… ' + (i + 1) + '/' + total);
+    }
+    const bytes = b64Bytes(b64, it.size);
+    if (bytes.length !== it.size) throw new Error('el archivo reconstruido no tiene el tamaño esperado');
+    const blob = new Blob([bytes], { type: it.mime || 'application/octet-stream' });
+    const ext = it.ext || fileExtOf(it.name);
+    const ver = (it.mime || '').startsWith('text/') || (it.mime || '').startsWith('image/') || it.mime === 'application/pdf'
+      || ['pdf','txt','md','png','jpg','jpeg','gif','webp','svg'].includes(ext);
+    if (ver) { const u = URL.createObjectURL(blob); const w = window.open(u, '_blank');
+      if (w) { setTimeout(() => URL.revokeObjectURL(u), 60000); return; } }
+    saveBlob(it.name, blob, it.mime || 'application/octet-stream'); toast('Descargado: ' + it.name);
+  } catch (e) { console.error(e); toast('No se pudo abrir: ' + (e.message || e.code || 'error')); }
 }
 
 /* ================= Imagen a PDF =================
@@ -3343,9 +3398,10 @@ function itemSheet(id) {
   const it = get(id); if (!it) return;
   const L = h('div',{class:'acts-list'});
   if (it.type==='folder') L.append(act('plus','Nueva nota aquí',()=>createSheet(id)), act('folder','Nueva subcarpeta',()=>folderSheet(id)), h('div',{class:'act-sep'}));
+  else if (it.format==='archivo') L.append(act('download','Abrir / descargar',()=>{ closeSheet(); fileOpen(id); }));
   else L.append(act('copy','Copiar contenido',()=>{ closeSheet(); copyText(plainOf(it)); }), act('download','Descargar archivo',()=>{ closeSheet(); fileExport(id); }));
   L.append(act('edit','Renombrar',()=>renameSheet(id)), act('palette','Cambiar color',()=>colorSheet(id)), act('move','Mover a…',()=>moveSheet(id)));
-  if (it.type==='file') { L.append(act('dup','Duplicar',()=>{ closeSheet(); duplicate(id); }));
+  if (it.type==='file' && it.format!=='archivo') { L.append(act('dup','Duplicar',()=>{ closeSheet(); duplicate(id); }));
     Object.entries(FORMATS).filter(([f])=>f!==it.format).forEach(([f,info]) => L.append(act('convert','Convertir a '+info.long,()=>{ closeSheet().then(() => convertTo(id, f)); }))); }
   L.append(h('div',{class:'act-sep'}), act('trash','Eliminar',()=>deleteSheet(id),'danger'));
   openSheet({ title: it.name, body:[L] });
@@ -3363,15 +3419,21 @@ function moveSheet(id) { const it = get(id); if (!it) return; const loc = folder
     onConfirm: () => { Store.patch(id,{parent:loc.value||null, updated:Date.now()}); onData(); toast('Movido'); } }); }
 function deleteSheet(id) { const it = get(id); if (!it) return; const sub = it.type==='folder' ? descendants(id) : [];
   openSheet({ title:'Eliminar "'+it.name+'"', danger:true, confirm:'Eliminar',
-    body:[h('p',{text: it.type==='folder' ? (sub.length ? `Se eliminarán la carpeta y los ${sub.length} elementos que contiene. No se puede deshacer.` : 'La carpeta está vacía. No se puede deshacer.') : 'La nota se eliminará para siempre. Si la necesitas, descarga antes un respaldo.'})],
-    onConfirm: () => { const del = [...sub, id]; del.forEach(x => Store.del(x));
+    body:[h('p',{text: it.type==='folder' ? (sub.length ? `Se eliminarán la carpeta y los ${sub.length} elementos que contiene. No se puede deshacer.` : 'La carpeta está vacía. No se puede deshacer.') : it.format==='archivo' ? 'El archivo y todos sus pedazos se eliminarán para siempre. Si lo necesitas, descárgalo antes.' : 'La nota se eliminará para siempre. Si la necesitas, descarga antes un respaldo.'})],
+    onConfirm: async () => { const del = [...sub, id];
+      // Los archivos subidos viven partidos en filedata: hay que borrar sus pedazos además de la ficha.
+      const archivos = del.map(x => [x, get(x)]).filter(([, v]) => v && v.format === 'archivo');
+      let pedazosMal = false;
+      for (const [fid, v] of archivos) { try { await filedataBorrar(fid, v.chunks || 0); } catch (e) { console.error(e); pedazosMal = true; } }
+      del.forEach(x => Store.del(x));
       const leaveEditor = S.view==='editor' && del.includes(S.fileId); const leaveFolder = S.view==='files' && del.includes(S.folder);
-      toast('Eliminado'); if (leaveEditor || leaveFolder) { S.dirty = false; closeSheet().then(()=>{ ed = null; navigate('files',{folder:it.parent||null},'replace'); }); return false; } onData(); } });
+      toast(pedazosMal ? 'Eliminado, pero algunos pedazos del archivo no se pudieron borrar de filedata.' : 'Eliminado');
+      if (leaveEditor || leaveFolder) { S.dirty = false; closeSheet().then(()=>{ ed = null; navigate('files',{folder:it.parent||null},'replace'); }); return false; } onData(); } });
 }
 function duplicate(id) { const it = get(id); if (!it) return; const nid = uid(); Store.set(nid, {...it, name:it.name+' (copia)', created:Date.now(), updated:Date.now()}); onData(); toast('Duplicado'); }
 
 /* ================= Editor ================= */
-function openFile(id) { const it = get(id); if (!it) return; if (S.view === 'editor') { navigate('editor',{fileId:id},'replace'); } else navigate('editor',{fileId:id}); }
+function openFile(id) { const it = get(id); if (!it) return; if (it.format === 'archivo') { fileOpen(id); return; } if (S.view === 'editor') { navigate('editor',{fileId:id},'replace'); } else navigate('editor',{fileId:id}); }
 function viewEditor(scr) {
   const id = S.fileId; const it = get(id);
   if (!it) { if (!S.ready) { scr.append(h('p',{class:'pad date',style:{marginTop:'40px'},text:'Cargando…'})); } else { setTimeout(()=>navigate('home',{},'replace'),0); } return; }

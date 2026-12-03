@@ -38,9 +38,15 @@ window.firebase = (function(){
   const auth = () => authObj; auth.Auth = { Persistence:{ LOCAL:'l', SESSION:'s' } }; auth.EmailAuthProvider = { credential(){ return {}; } };
   const snap = () => ({ metadata:{ fromCache: !!window.__fromCache }, docChanges:()=>[1], docs:Object.entries(window.__items).map(([id,d])=>({ id, data:()=>d })) });
   const col = { onSnapshot(...a){ const cb = a.find(x=>typeof x==='function'); window.__emitir = () => cb(snap()); setTimeout(()=>cb(snap()),15); return ()=>{}; },
-    doc(id){ return { set: async(d)=>{ window.__items[id]=d; }, update: async(p)=>{ Object.assign(window.__items[id]||{}, p); }, delete: async()=>{ delete window.__items[id]; } }; } };
+    doc(id){ return { _set: async(d)=>{ window.__items[id]=d; }, _del: async()=>{ delete window.__items[id]; },
+      set: async(d)=>{ window.__items[id]=d; }, update: async(p)=>{ Object.assign(window.__items[id]||{}, p); }, delete: async()=>{ delete window.__items[id]; } }; } };
+  window.__filedata = {};
+  const colFD = { doc(id){ return { _set: async(d)=>{ window.__filedata[id]=d; }, _del: async()=>{ delete window.__filedata[id]; },
+      set: async(d)=>{ window.__filedata[id]=d; }, get: async()=>({ exists: Object.prototype.hasOwnProperty.call(window.__filedata, id), data:()=>window.__filedata[id] }), delete: async()=>{ delete window.__filedata[id]; } }; },
+    where(f,op,v){ return { get: async()=>{ const docs = Object.entries(window.__filedata).filter(([,dd])=>dd[f]===v).map(([id,dd])=>({ id, data:()=>dd })); return { docs, empty: !docs.length }; } }; } };
   const fs = { settings(){}, enablePersistence: async()=>{ window.__persist = true; }, terminate: async()=>{ window.__terminado = true; }, clearPersistence: async()=>{ sessionStorage.setItem('copiaBorrada','1'); },
-    collection(){ return col; }, doc(){ return { onSnapshot(cb){ setTimeout(()=>cb({ exists:true, data:()=>({mode:'private'}) }),5); return ()=>{}; }, set: async()=>{} }; }, batch(){ return { set(){}, commit: async()=>{} }; } };
+    collection(name){ return name === 'filedata' ? colFD : col; }, doc(){ return { onSnapshot(cb){ setTimeout(()=>cb({ exists:true, data:()=>({mode:'private'}) }),5); return ()=>{}; }, set: async()=>{} }; },
+    batch(){ const ops=[]; return { set(ref,dd){ ops.push(()=>ref._set(dd)); }, delete(ref){ ops.push(()=>ref._del()); }, commit: async()=>{ for (const op of ops) await op(); } }; } };
   return { initializeApp(){}, firestore: () => fs, auth };
 })();
 """ % json.dumps(items)
