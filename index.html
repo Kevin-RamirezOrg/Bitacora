@@ -3022,21 +3022,25 @@ async function uploadStart(file, folder) {
     if (sheetEl) uploadSheet(); else { toast(j.error); UP.job = null; }
   }
 }
-async function fileOpen(id) {
-  const it = get(id); if (!it || it.format !== 'archivo') return;
+async function fileReconstruir(id) {
+  const it = get(id); if (!it || it.format !== 'archivo') return null;
   const total = it.chunks || 0;
   toast('Cargando «' + it.name + '»…');
+  let b64 = '';
+  for (let i = 0; i < total; i++) {
+    const d = await filedataCol.doc(id + '_' + i).get();
+    if (!d.exists) throw new Error('falta el pedazo ' + (i + 1) + ' de ' + total + ': el archivo está incompleto');
+    b64 += d.data().data;
+    if (total > 4 && (i % 5 === 4 || i === total - 1)) toast('Cargando «' + it.name + '»… ' + (i + 1) + '/' + total);
+  }
+  const bytes = b64Bytes(b64, it.size);
+  if (bytes.length !== it.size) throw new Error('el archivo reconstruido no tiene el tamaño esperado');
+  return new Blob([bytes], { type: it.mime || 'application/octet-stream' });
+}
+async function fileOpen(id) {
+  const it = get(id); if (!it || it.format !== 'archivo') return;
   try {
-    let b64 = '';
-    for (let i = 0; i < total; i++) {
-      const d = await filedataCol.doc(id + '_' + i).get();
-      if (!d.exists) throw new Error('falta el pedazo ' + (i + 1) + ' de ' + total + ': el archivo está incompleto');
-      b64 += d.data().data;
-      if (total > 4 && (i % 5 === 4 || i === total - 1)) toast('Cargando «' + it.name + '»… ' + (i + 1) + '/' + total);
-    }
-    const bytes = b64Bytes(b64, it.size);
-    if (bytes.length !== it.size) throw new Error('el archivo reconstruido no tiene el tamaño esperado');
-    const blob = new Blob([bytes], { type: it.mime || 'application/octet-stream' });
+    const blob = await fileReconstruir(id); if (!blob) return;
     const ext = it.ext || fileExtOf(it.name);
     const ver = (it.mime || '').startsWith('text/') || (it.mime || '').startsWith('image/') || it.mime === 'application/pdf'
       || ['pdf','txt','md','png','jpg','jpeg','gif','webp','svg'].includes(ext);
@@ -3044,6 +3048,13 @@ async function fileOpen(id) {
       if (w) { setTimeout(() => URL.revokeObjectURL(u), 60000); return; } }
     saveBlob(it.name, blob, it.mime || 'application/octet-stream'); toast('Descargado: ' + it.name);
   } catch (e) { console.error(e); toast('No se pudo abrir: ' + (e.message || e.code || 'error')); }
+}
+async function fileDownload(id) {
+  const it = get(id); if (!it || it.format !== 'archivo') return;
+  try {
+    const blob = await fileReconstruir(id); if (!blob) return;
+    saveBlob(it.name, blob, it.mime || 'application/octet-stream'); toast('Descargado: ' + it.name);
+  } catch (e) { console.error(e); toast('No se pudo descargar: ' + (e.message || e.code || 'error')); }
 }
 
 /* ================= Imagen a PDF =================
@@ -3398,7 +3409,7 @@ function itemSheet(id) {
   const it = get(id); if (!it) return;
   const L = h('div',{class:'acts-list'});
   if (it.type==='folder') L.append(act('plus','Nueva nota aquí',()=>createSheet(id)), act('folder','Nueva subcarpeta',()=>folderSheet(id)), h('div',{class:'act-sep'}));
-  else if (it.format==='archivo') L.append(act('download','Abrir / descargar',()=>{ closeSheet(); fileOpen(id); }));
+  else if (it.format==='archivo') L.append(act('doc','Abrir',()=>{ closeSheet(); fileOpen(id); }), act('download','Descargar',()=>{ closeSheet(); fileDownload(id); }));
   else L.append(act('copy','Copiar contenido',()=>{ closeSheet(); copyText(plainOf(it)); }), act('download','Descargar archivo',()=>{ closeSheet(); fileExport(id); }));
   L.append(act('edit','Renombrar',()=>renameSheet(id)), act('palette','Cambiar color',()=>colorSheet(id)), act('move','Mover a…',()=>moveSheet(id)));
   if (it.type==='file' && it.format!=='archivo') { L.append(act('dup','Duplicar',()=>{ closeSheet(); duplicate(id); }));

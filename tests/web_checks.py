@@ -358,8 +358,17 @@ def subir_archivo(pg_):
         # Su menú no ofrece Duplicar ni Convertir (no es una nota)
         pg.click('[aria-label="Opciones de archivo-prueba.bin"]'); pg.wait_for_timeout(400)
         menu = pg.inner_text('.sheet')
-        assert 'Abrir / descargar' in menu, menu
+        assert 'Abrir / descargar' not in menu, menu
+        lineas = [l.strip() for l in menu.splitlines()]
+        assert 'Abrir' in lineas and 'Descargar' in lineas, menu
         assert 'Duplicar' not in menu and 'Convertir' not in menu, menu
+        # «Descargar» del menú fuerza la descarga directa, con el contenido exacto
+        with pg.expect_download(timeout=20000) as dl2: pg.click('.sheet >> text=Descargar')
+        destino2 = os.path.join(tempfile.gettempdir(), 'archivo-descargado-menu.bin')
+        dl2.value.save_as(destino2)
+        assert open(destino2, 'rb').read() == datos, 'la descarga desde el menú debe ser idéntica al archivo subido'
+        pg.wait_for_timeout(400)
+        pg.click('[aria-label="Opciones de archivo-prueba.bin"]'); pg.wait_for_timeout(400)
         # Eliminarlo borra la ficha y todos los pedazos
         pg.click('.sheet .act.danger'); pg.wait_for_timeout(400)
         pg.click('.sheet-f .btn.danger'); pg.wait_for_timeout(800)
