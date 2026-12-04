@@ -590,8 +590,15 @@ button.msg.yo[aria-expanded="true"]{border-color:var(--accent-ink)}
 .pdf-crop-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .pdf-crop-pt{position:absolute;width:44px;height:44px;padding:0;border:none;background:transparent;transform:translate(-50%,-50%);touch-action:none;cursor:grab;z-index:2}
 .pdf-crop-pt::after{content:'';position:absolute;inset:14px;border-radius:50%;background:var(--accent);border:2.5px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.45)}
-.pdf-crop-btns{display:flex;gap:10px;margin-top:12px}
-.pdf-crop-btns .btn{flex:1}
+/* Las 4 etiquetas no caben en una fila en el celular (con el ancho mínimo de cada botón
+   sumaban ~446px y «Aplicar» quedaba fuera de pantalla): se reparten en 2×2, con el
+   texto completo y el alto táctil de siempre. */
+.pdf-crop-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.pdf-crop-btns .btn{flex:1 1 128px}
+/* La ayuda es el primer contenido de la hoja: lleva un margen superior propio para que
+   no quede pegada al borde superior (la regla va con .sheet-b > p para ganarle a su
+   margin genérico). */
+.sheet-b > p.pdf-crop-help{margin-top:10px}
 .edit-bar{margin:0 0 8px}
 .edit-bar span{flex:1}
 .cnt .pc{gap:10px}
@@ -3403,7 +3410,9 @@ async function pdfCropOpen(i) {
   let avisoIni = '';
   if (!foto.crop) { const prop = pdfDetectCrop(srcCv); if (prop) { pts = prop; avisoIni = 'Bordes detectados: ajústalos si hace falta'; } }
   const aviso = h('p', { class:'sheet-p', id:'pdfCropAviso', role:'status', text:avisoIni });
+  if (!avisoIni) aviso.style.display = 'none'; // vacío no ocupa alto ni margen en la hoja
   const wrap = h('div', { class:'pdf-crop-wrap' }); wrap.append(srcCv);
+  const ar = srcCv.height / srcCv.width; // alto/ancho de la foto, para el ajuste de abajo
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg'); svg.setAttribute('class', 'pdf-crop-svg');
   svg.setAttribute('viewBox', '0 0 ' + srcCv.width + ' ' + srcCv.height); svg.setAttribute('preserveAspectRatio', 'none');
@@ -3433,16 +3442,24 @@ async function pdfCropOpen(i) {
   const btns = h('div', { class:'pdf-crop-btns' },
     h('button', { class:'btn secondary', type:'button', id:'pdfCropDetectar', onclick:() => {
       const prop = pdfDetectCrop(srcCv);
-      if (prop) { pts = prop; pintar(); aviso.textContent = 'Bordes detectados: ajústalos si hace falta'; }
+      if (prop) { pts = prop; pintar(); aviso.style.display = ''; aviso.textContent = 'Bordes detectados: ajústalos si hace falta'; }
       else toast('No se detectaron bordes claros'); } }, 'Detectar'),
     h('button', { class:'btn secondary', type:'button', onclick:() => { pts = entera.map(p => [...p]); pintar(); } }, 'Restablecer'),
     h('button', { class:'btn secondary', type:'button', onclick:() => pdfSheet() }, 'Cancelar'),
     h('button', { class:'btn primary', type:'button', onclick:() => {
       const esEntera = pts.every((p, k) => Math.abs(p[0] - entera[k][0]) < 0.001 && Math.abs(p[1] - entera[k][1]) < 0.001);
       foto.crop = esEntera ? null : pts.map(p => [...p]); foto._thumbK = null; pdfSheet(); } }, 'Aplicar'));
-  openSheet({ title:'Recortar foto ' + (i + 1), body:[
-    h('p', { class:'sheet-p', text:'Arrastra las esquinas para encuadrar solo el documento. Al crear el PDF se endereza la perspectiva.' }),
+  const hoja = openSheet({ title:'Recortar foto ' + (i + 1), body:[
+    h('p', { class:'sheet-p pdf-crop-help', text:'Arrastra las esquinas para encuadrar solo el documento. Al crear el PDF se endereza la perspectiva.' }),
     aviso, wrap, btns] });
+  /* Si la hoja aun así obliga a desplazar (foto alta en una pantalla baja), el lienzo se
+     angosta lo justo para que quepa sin desplazar: al desplazarla, la primera línea de
+     la ayuda quedaba tapada por el borde superior de la hoja. */
+  const sb = hoja.querySelector('.sheet-b');
+  if (ar > 0 && sb.scrollHeight > sb.clientHeight) {
+    const mw = Math.floor(wrap.clientWidth - (sb.scrollHeight - sb.clientHeight + 2) / ar);
+    if (mw > 140) { wrap.style.maxWidth = mw + 'px'; wrap.style.marginInline = 'auto'; }
+  }
 }
 async function pdfCrear() {
   if (PDFT.creando) return false;

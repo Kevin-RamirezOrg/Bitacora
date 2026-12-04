@@ -310,6 +310,40 @@ def imagen_a_pdf(pg_):
         assert not pg.errs, pg.errs
 
 @check
+def recorte_botones_y_ayuda(pg_):
+    # Arreglo del 4 dic (capturas reales de Kevin): los 4 botones del editor de recorte
+    # no cabían en una fila y «Aplicar» quedaba fuera de pantalla; además la hoja
+    # obligaba a desplazar y la primera línea de la ayuda quedaba tapada por el borde
+    # superior. Ahora los botones se reparten en 2×2 y la hoja cabe sin desplazar.
+    ruta = _png_documento()
+    for ancho in (390, 360):
+        with abrir(w=ancho) as pg:
+            pg.click('.tab[data-view="files"]'); pg.wait_for_timeout(300)
+            pg.click('.fab'); pg.wait_for_timeout(400)
+            pg.click('text=Imagen a PDF'); pg.wait_for_timeout(800)
+            with pg.expect_file_chooser() as fc: pg.click('text=Galería')
+            fc.value.set_files(ruta); pg.wait_for_timeout(600)
+            pg.click('button[aria-label="Recortar la foto 1"]'); pg.wait_for_timeout(900)
+            assert 'Recortar foto 1' in pg.inner_text('.sheet')
+            cajas = pg.evaluate("""() => [...document.querySelectorAll('.pdf-crop-btns .btn')].map(b => {
+              const r = b.getBoundingClientRect();
+              return { t: b.textContent, left: r.left, right: r.right, top: r.top, h: r.height }; })""")
+            assert len(cajas) == 4, cajas
+            for c in cajas:
+                assert c['left'] >= 0 and c['right'] <= ancho, ('botón fuera de pantalla', ancho, c)
+                assert c['h'] >= 44, ('alto táctil de al menos 44px', c)
+            filas = sorted({round(c['top']) for c in cajas})
+            assert len(filas) == 2, ('los botones se reparten en 2 filas', ancho, filas, cajas)
+            m = pg.evaluate("""() => { const sb = document.querySelector('.sheet-b');
+              const p = document.querySelector('.pdf-crop-help');
+              const rg = document.createRange(); rg.selectNodeContents(p);
+              return { scrollH: sb.scrollHeight, clientH: sb.clientHeight,
+                l1: rg.getClientRects()[0].top, sbTop: sb.getBoundingClientRect().top }; }""")
+            assert m['scrollH'] <= m['clientH'] + 1, ('la hoja cabe sin desplazar', ancho, m)
+            assert m['l1'] >= m['sbTop'] + 16, ('la primera línea de la ayuda se ve completa', ancho, m)
+            assert not pg.errs, pg.errs
+
+@check
 def almacenamiento_en_inicio(pg_):
     with abrir() as pg:
         pg.wait_for_timeout(600)
