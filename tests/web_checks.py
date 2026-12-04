@@ -316,9 +316,70 @@ def almacenamiento_en_inicio(pg_):
         txt = pg.inner_text('#screen')
         assert 'Almacenamiento' in txt, txt
         assert 'de 1 GiB' in txt and 'quedan unos' in txt, txt  # cifras contra el 1 GiB de Firestore (Spark)
-        assert 'Estimación según tus notas y archivos cargados' in txt, txt
-        assert txt.index('Almacenamiento') < txt.index('Urgente'), 'la tarjeta va arriba de Urgente'
-        assert pg.query_selector('.sec .prog'), 'la tarjeta lleva su barra de progreso'
+        assert txt.index('Urgente') < txt.index('Almacenamiento'), 'Urgente va primero y Almacenamiento queda como tira después (rediseño del 3 dic)'
+        assert 'Firestore no muestra el total exacto' not in txt, 'el texto técnico de Firestore sale de la portada'
+        assert pg.query_selector('.storage-strip'), 'Almacenamiento es una tira compacta'
+        pg.click('.storage-strip'); pg.wait_for_timeout(400)
+        hoja = pg.inner_text('.sheet')
+        assert 'estimación según tus notas y archivos cargados' in hoja, hoja  # el detalle vive en la hoja que se abre al tocar la tira
+        assert 'Firestore no muestra el total exacto' in hoja, hoja
+        assert not pg.errs, pg.errs
+
+@check
+def urgente_pastillas(pg_):
+    import copy, datetime
+    from web import HOY
+    hoy = datetime.date.today()
+    f = lambda n: (hoy + datetime.timedelta(days=n)).isoformat()
+    datos = copy.deepcopy(HOY); datos['hoy'] = hoy.isoformat()
+    datos['tareas'] = [
+        dict(HOY['tareas'][0], titulo='Informe de casos de uso con un título bastante largo', fecha=f(-25)),
+        dict(HOY['tareas'][1], fecha=f(6)),
+    ]
+    with abrir(rutas={'/hoy': datos}) as pg:
+        pg.wait_for_timeout(700)
+        dues = pg.eval_on_selector_all('.urg .due', "els => els.map(e => e.textContent.trim())")
+        assert 'hace 25 d' in dues, dues  # pastilla corta para lo atrasado
+        assert 'en 6 d' in dues, dues     # y para lo próximo
+        assert pg.query_selector('.urg.hot'), 'la fila más atrasada lleva la barra lateral de peligro'
+        bg = pg.evaluate("getComputedStyle(document.querySelector('.urg .due.late')).backgroundColor")
+        assert bg not in ('rgba(0, 0, 0, 0)', 'transparent'), bg  # la pastilla atrasada usa el fondo suave de peligro
+        alto = pg.evaluate("document.querySelector('.urg .res-t b').getBoundingClientRect().height")
+        assert alto > 24, alto  # el título largo respira a dos líneas, no se corta a una
+        assert not pg.errs, pg.errs
+
+@check
+def panel_mejoras(pg_):
+    with abrir() as pg:
+        pg.click('.tab[data-view="panel"]'); pg.wait_for_timeout(600)
+        assert pg.query_selector('.refresh-btn'), '«Actualizar» debe ser un botón pastilla, no un enlace'
+        fondos = pg.eval_on_selector_all('.cls', "els => els.map(e => getComputedStyle(e).backgroundColor)")
+        assert fondos and all(f not in ('rgba(0, 0, 0, 0)', 'transparent') for f in fondos), fondos  # todas las clases son subtarjetas
+        tarjeta = pg.inner_text('.hoy-card')
+        assert 'Siguiente:' not in tarjeta, tarjeta  # el dato ya no se duplica en el subtítulo
+        assert 'la última termina' in tarjeta, tarjeta
+        assert tarjeta.count('Siguiente') <= 1, tarjeta  # la pastilla aparece una sola vez
+        assert pg.query_selector('.load-val'), 'el día pesado lleva su valor sobre la barra'
+        assert 'entrega' in pg.inner_text('.load-val'), pg.inner_text('.load-val')
+        assert pg.query_selector('.datechip'), 'el resumen de carga usa chips de fecha'
+        assert not pg.errs, pg.errs
+
+@check
+def nueva_nota_sin_portapapeles_ni_teclado(pg_):
+    with abrir() as pg:
+        pg.click('.tab[data-view="files"]'); pg.wait_for_timeout(300)
+        pg.click('.fab'); pg.wait_for_timeout(400)
+        hoja = pg.inner_text('.sheet')
+        assert 'Guardar en el portapapeles' not in hoja, hoja  # Kevin lo quitó de Nueva nota (sigue en Inicio)
+        assert 'También puedes' in hoja and 'Nueva carpeta' in hoja and 'Imagen a PDF' in hoja and 'Subir archivo' in hoja, hoja
+        assert pg.query_selector('.acts-grid .act-card'), 'las acciones van en rejilla de tarjetas'
+        assert pg.query_selector('.sheet-handle'), 'la hoja lleva asa de arrastre'
+        assert pg.input_value('#fName') == 'Sin título', 'el nombre ya viene definido por defecto'
+        activo = pg.evaluate("document.activeElement && (document.activeElement.id || document.activeElement.tagName)")
+        assert activo != 'fName', activo  # sin foco automático: el teclado no tapa las opciones
+        assert pg.evaluate("getComputedStyle(document.querySelector('.fmt'), '::after').content") != 'none', 'el formato elegido lleva ✓'
+        pg.click('.sheet-f .btn.primary'); pg.wait_for_timeout(1000)
+        assert pg.input_value('#edTitle') == 'Sin título', 'la nota se crea con el nombre por defecto'
         assert not pg.errs, pg.errs
 
 @check
