@@ -132,6 +132,37 @@ svg{flex:none}
 :root[data-theme="light"] .btn.danger{color:#fff}
 .btn.wide{width:100%}
 .btn:disabled{opacity:.55;cursor:default}
+/* ---------- Efectos de botón (7 dic; inspirados en prismic.io/blog/css-button-animations,
+   adaptados al tacto: nada de glitch/neón/3D, solo feedback útil en el celular) ----------
+   1) Presionable: al tocar (:active) el botón baja 1,5 px, su sombra se acorta y el fondo se
+   oscurece un poco con color-mix sobre los tokens de siempre (sin colores nuevos). En
+   escritorio hay un :hover de la misma familia, más suave; el hover nunca es requisito.
+   No se aplica a filas de lista (.act), pestañas de navegación ni enlaces (.link). */
+.btn,.fab,.send,.refresh-btn{transition:transform .15s ease,box-shadow .15s ease,background-color .15s ease}
+.btn:active:not(:disabled),.fab:active,.send:active:not(:disabled),.refresh-btn:active:not(:disabled){transform:translateY(1.5px)}
+.btn.primary:active:not(:disabled),.send:active:not(:disabled),.fab:active{background:color-mix(in srgb,var(--accent) 87%,#000)}
+.btn.danger:active:not(:disabled){background:color-mix(in srgb,var(--danger) 87%,#000)}
+.btn.secondary:active:not(:disabled){background:color-mix(in srgb,var(--surface-2) 88%,#000)}
+.refresh-btn:active:not(:disabled){background:var(--surface-2)}
+.fab:active{box-shadow:0 3px 10px rgba(0,0,0,.35)}
+@media (hover:hover) and (pointer:fine){
+  .btn.primary:hover:not(:disabled),.send:hover:not(:disabled),.fab:hover{background:color-mix(in srgb,var(--accent) 93%,#fff)}
+  .btn.secondary:hover:not(:disabled){background:var(--surface-3)}
+  .refresh-btn:hover:not(:disabled){background:var(--surface-2)}
+}
+/* 2) Éxito con ✓: btnOk() pinta el botón con --ok durante ~600 ms. 3) Carga: btnBusy() lo
+   deshabilita (aria-busy) y le pone el spinner .spin, que solo anima transform. */
+.btn.is-ok{background:var(--ok);color:var(--on-accent);border-color:transparent}
+.spin{width:16px;height:16px;flex:none;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:btnSpin .7s linear infinite}
+@keyframes btnSpin{to{transform:rotate(360deg)}}
+#upEtapa.ok-done{color:var(--ok);font-weight:600}
+/* Con movimiento reducido: sin transiciones, sin hundimiento y sin spinner girando; el
+   cambio de estado se sigue viendo por el texto, el color y el botón deshabilitado. */
+@media (prefers-reduced-motion: reduce){
+  .btn,.fab,.send,.refresh-btn{transition:none}
+  .btn:active:not(:disabled),.fab:active,.send:active:not(:disabled),.refresh-btn:active:not(:disabled){transform:none}
+  .spin{animation:none}
+}
 .link{color:var(--accent-ink);font-weight:600;font-size:15px;min-height:44px;display:inline-flex;align-items:center;padding:0 4px}
 .refresh-btn{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 14px;border-radius:var(--r-pill);border:1.5px solid var(--line-strong);background:var(--surface);color:var(--ink);font-weight:600;font-size:14px;flex:none}
 .refresh-btn svg{width:16px;height:16px;color:var(--accent-ink)}
@@ -1436,7 +1467,7 @@ function hoyGate(sec, lockedText) {
   setTimeout(hoyLoad); // refresh in the background when stale
   return true;
 }
-const hoyRefresh = () => S.isOwner && HOY.data ? h('button',{class:'refresh-btn',type:'button',onclick:()=>hoyLoad(true),html:ICON.retry}, h('span',{text: HOY.loading ? 'Actualizando…' : 'Actualizar'})) : null;
+const hoyRefresh = () => S.isOwner && HOY.data ? h('button',{class:'refresh-btn',type:'button',disabled: HOY.loading || null,onclick:e=>btnBusyFor(e.currentTarget, hoyLoad(true), {text:'Actualizando…'}),html:ICON.retry}, h('span',{text: HOY.loading ? 'Actualizando…' : 'Actualizar'})) : null;
 function hoySection() {
   const sec = h('section',{class:'sec'}, h('div',{class:'sec-h'}, h('h2',{text:'Urgente'}), hoyRefresh()));
   if (!hoyGate(sec, 'Tus pruebas y entregas más cercanas aparecen aquí.')) return sec;
@@ -2941,6 +2972,37 @@ function aiModelSheet(rol) {
 
 /* ================= Sheets ================= */
 let sheetEl = null;
+/* ============ Efectos de botón (7 dic): éxito con ✓ y carga dentro del botón ============
+   El tercer efecto del paquete (presionable al tocar) es solo CSS, junto a las reglas .btn.
+   btnOk(btn, texto): pone el botón en éxito (--ok y «✓ …») durante BTN_OK_MS y restaura su
+   contenido; devuelve una promesa que se resuelve al restaurar, para esperar ese instante
+   antes de cerrar la hoja sin alargar más la espera. btnBusy(btn, on, {text, spinner}):
+   estado ocupado con spinner y botón deshabilitado (aria-busy) contra el doble toque;
+   con spinner:false solo deshabilita (la hoja de Imagen a PDF ya muestra el progreso por
+   fotos en su línea de estado). btnBusyFor envuelve una promesa y restaura al terminar;
+   si la vista se repintó y el botón ya no está en el DOM, restaurar el nodo suelto es inocuo. */
+const BTN_OK_MS = 600;
+function btnOk(btn, texto = '✓ Hecho') {
+  if (!btn) return Promise.resolve();
+  const html = btn.innerHTML, dis = btn.disabled;
+  btn.classList.add('is-ok'); btn.disabled = true; btn.textContent = texto;
+  return new Promise(r => setTimeout(() => { btn.innerHTML = html; btn.classList.remove('is-ok'); btn.disabled = dis; r(); }, BTN_OK_MS));
+}
+function btnBusy(btn, on, { text = null, spinner = true } = {}) {
+  if (!btn) return;
+  if (on) {
+    if (btn.dataset.busy) return;
+    btn.dataset.busy = '1'; btn.dataset.busyHtml = btn.innerHTML;
+    btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.classList.add('is-busy');
+    if (spinner || text) btn.replaceChildren(...(spinner ? [h('span', { class:'spin', 'aria-hidden':'true' })] : []), ...(text ? [h('span', { text })] : []));
+  } else {
+    if (!btn.dataset.busy) return;
+    btn.innerHTML = btn.dataset.busyHtml; delete btn.dataset.busy; delete btn.dataset.busyHtml;
+    btn.disabled = false; btn.removeAttribute('aria-busy'); btn.classList.remove('is-busy');
+  }
+}
+const btnBusyFor = (btn, promesa, opts) => { btnBusy(btn, true, opts); return Promise.resolve(promesa).finally(() => btnBusy(btn, false)); };
+const sheetOkBtn = () => sheetEl ? sheetEl.querySelector('.sheet-f .btn.primary, .sheet-f .btn.danger') : null;
 function openSheet({ title, body=[], confirm=null, danger=false, onConfirm=null, focus=null, cancel='Cancelar' }) {
   const replacing = !!sheetEl;
   if (sheetEl) sheetEl.remove();
@@ -3002,10 +3064,10 @@ function createSheet(folder = S.view==='files' ? S.folder : null) {
     S.isOwner ? actCard('upload','Subir archivo',()=>uploadPick(loc.value || folder)) : null));
   openSheet({ title:'Nueva nota', confirm:'Crear nota',
     body:[h('div',{class:'field'}, h('label',{for:'fName',text:'Nombre'}), name), h('div',{class:'field'}, h('label',{text:'Formato'}), fm), langF, h('div',{class:'field'}, h('label',{for:'locSel',text:'Carpeta'}), loc), extra],
-    onConfirm: () => { const n = name.value.trim() || 'Sin título'; const id = uid(); const p = loc.value || null;
+    onConfirm: async () => { const n = name.value.trim() || 'Sin título'; const id = uid(); const p = loc.value || null;
       const data = {type:'file', name:n, parent:p, format:fmt, content:'', created:Date.now(), updated:Date.now()};
       if (fmt==='code') data.lang = lang.value;
-      Store.set(id, data); closeSheet().then(()=>openFile(id)); return false; } });
+      Store.set(id, data); await btnOk(sheetOkBtn(), '✓ Creada'); closeSheet().then(()=>openFile(id)); return false; } });
 }
 /* ================= Subir archivo =================
    Reemplaza a «Transcribir un audio a nota» (retirada el 2 dic por decisión de Kevin; la ruta
@@ -3090,8 +3152,11 @@ async function uploadStart(file, folder) {
     await Store.set(id, { type:'file', format:'archivo', name:file.name, parent: folder && get(folder) ? folder : null,
       ext:fileExtOf(file.name), mime:file.type || 'application/octet-stream', size:file.size, chunks:pedazos.length, storedBytes, created:Date.now(), updated:Date.now() });
     const abierto = UP.job === j && !!$('#upEtapa');
+    // Éxito visible antes de cerrar: la hoja de subida no tiene botón principal durante la
+    // subida, así que el ✓ va en su línea de estado (en --ok), con la misma pausa de btnOk.
+    if (abierto) { j.etapa = '✓ Archivo subido'; uploadPaint(); const e = $('#upEtapa'); if (e) e.classList.add('ok-done'); }
     UP.job = null; onData();
-    if (abierto) closeSheet();
+    if (abierto) { await new Promise(r => setTimeout(r, BTN_OK_MS)); closeSheet(); }
     toast('Archivo subido: ' + file.name);
   } catch (e) {
     await filedataBorrar(id, j.escritos || 0).catch(() => {});
@@ -3198,7 +3263,7 @@ function pdfSheet() {
   });
   const preview = PDFT.fotos.length ? h('img', { class:'pdf-prev', src:PDFT.fotos[0].url, alt:'Vista previa de la primera página', style: PDFT.fotos[0].rot ? { transform:'rotate(' + PDFT.fotos[0].rot + 'deg)' } : null }) : null;
   if (preview && PDFT.fotos[0].crop) pdfThumbApply(PDFT.fotos[0], preview, 900);
-  openSheet({ title:'Imagen a PDF', confirm:'Crear PDF',
+  const sh = openSheet({ title:'Imagen a PDF', confirm:'Crear PDF',
     body: [h('div', { class:'field' }, h('label', { for:'pdfName', text:'Nombre' }), name),
       h('div', { class:'field' }, h('label', { text:'Fotos' }), src),
       preview,
@@ -3208,6 +3273,9 @@ function pdfSheet() {
       PDFT.estado ? h('p', { class:'sheet-p', id:'pdfEstado', role:'status', text:PDFT.estado }) : null,
       PDFT.error ? h('div', { class:'note-bar alert', role:'alert' }, h('span', { text:PDFT.error })) : null].filter(Boolean),
     onConfirm: () => pdfCrear() });
+  // Mientras se genera, el botón queda ocupado (deshabilitado, sin spinner: el progreso
+  // por fotos ya se lee en la línea de estado de la hoja, no hace falta duplicarlo).
+  if (PDFT.creando) btnBusy(sh.querySelector('.sheet-f .btn.primary'), true, { spinner:false });
 }
 const pdfImgLoad = url => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = url; });
 /* Orden de proceso por foto: 1) rotación guardada (rot), 2) recorte con corrección de perspectiva
@@ -3484,6 +3552,7 @@ async function pdfCrear() {
     saveBlob((PDFT.name.trim() || 'Escaneo') + '.pdf', blob, 'application/pdf');
     PDFT.creando = false; PDFT.estado = null;
     PDFT.fotos.forEach(f => URL.revokeObjectURL(f.url)); PDFT.fotos = [];
+    await btnOk(sheetOkBtn(), '✓ PDF creado');
     toast('PDF guardado en tu dispositivo: ' + (PDFT.name.trim() || 'Escaneo'));
     closeSheet(); return false;
   } catch (e) { console.error(e); PDFT.creando = false; PDFT.estado = null; PDFT.error = 'No se pudo crear el PDF. Inténtalo de nuevo.'; pdfSheet(); return false; }

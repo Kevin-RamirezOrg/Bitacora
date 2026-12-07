@@ -471,6 +471,71 @@ def subir_archivo(pg_):
         assert pg.evaluate("Object.keys(window.__filedata || {}).length") == 0, 'todos los pedazos deben borrarse'
         assert not pg.errs, pg.errs
 
+@check
+def botones_efectos(pg_):
+    # Paquete del 7 dic: 1) presionable (:active con translateY), 2) éxito con ✓ (btnOk al
+    # crear la nota), 3) carga dentro del botón (btnBusy en «Actualizar»); todo suavizado
+    # con reduced-motion. Los helpers viven dentro del IIFE de la app: se ejercitan por la UI.
+    import time as _t
+    def hoy_lento(route):
+        _t.sleep(1.6)
+        route.fulfill(body=json.dumps(ROUTES['/hoy']), content_type='application/json', headers={'Access-Control-Allow-Origin': '*'})
+    with abrir() as pg:
+        css = pg.evaluate("""() => { let s = ''; for (const sh of document.styleSheets) {
+          try { for (const r of sh.cssRules) s += r.cssText + '\\n'; } catch {} } return s; }""")
+        assert '.btn:active' in css and 'translateY' in css, 'el CSS servido debe traer la regla :active presionable'
+        assert 'prefers-reduced-motion' in css, 'el paquete debe respetar prefers-reduced-motion'
+        td = pg.evaluate("getComputedStyle(document.querySelector('.refresh-btn')).transitionDuration")
+        assert td != '0s', ('sin reduced-motion el botón sí transiciona', td)
+        # Éxito con ✓: al pulsar «Crear nota» el botón muestra «✓ Creada» (con .is-ok y
+        # contraste AA) durante la pausa breve, y luego la hoja se cierra y se abre el editor
+        pg.click('.tab[data-view="files"]'); pg.wait_for_timeout(300)
+        pg.click('.fab'); pg.wait_for_timeout(400)
+        pg.click('.sheet-f .btn.primary')
+        pg.wait_for_function("document.querySelector('.sheet-f .btn.primary')?.textContent.includes('✓')", timeout=3000)
+        pg.wait_for_timeout(250)  # que termine el fundido de fondo (.15s) antes de medir el contraste
+        mid = pg.evaluate("""() => { const b = document.querySelector('.sheet-f .btn.primary');
+          return { txt: b.textContent, ok: b.classList.contains('is-ok'), dis: b.disabled }; }""")
+        assert mid['txt'] == '✓ Creada' and mid['ok'] and mid['dis'], ('el botón debe mostrar el éxito', mid)
+        c = contraste(pg, '.sheet-f .btn.primary')
+        assert c >= 4.5, ('el texto sobre --ok debe mantener AA', c)
+        pg.wait_for_selector('#edTitle', timeout=5000)
+        assert pg.input_value('#edTitle') == 'Sin título', 'tras el ✓ la nota se abre en el editor'
+        assert not pg.errs, pg.errs
+    # btnBusy en «Actualizar»: spinner + deshabilitado durante el refresco, restaurado al
+    # terminar. El estado intermedio se graba desde la propia página (un intervalo), porque
+    # el route handler lento bloquea el hilo de Python y las lecturas llegan tarde.
+    REC = """() => { window.__ev = [];
+      setInterval(() => { const b = document.querySelector('.refresh-btn'); const spin = b && b.querySelector('.spin');
+        window.__ev.push(b ? { dis: b.disabled, spin: !!spin, busy: b.getAttribute('aria-busy'),
+          anim: spin ? getComputedStyle(spin).animationName : null, txt: b.textContent } : null); }, 30); }"""
+    with abrir(rutas={'/hoy': hoy_lento}) as pg:
+        pg.wait_for_selector('.refresh-btn', timeout=8000)
+        pg.evaluate(REC)
+        pg.click('.refresh-btn')
+        pg.wait_for_timeout(4000)
+        ev = pg.evaluate("window.__ev")
+        ocupados = [e for e in ev if e and e['dis'] and e['spin'] and e['busy'] == 'true' and 'Actualizando…' in e['txt']]
+        assert ocupados, ('durante el refresco el botón debe ir ocupado con spinner', ev[:8])
+        fin2 = pg.evaluate("""() => { const b = document.querySelector('.refresh-btn');
+          return b ? { dis: b.disabled, txt: b.textContent } : null; }""")
+        assert fin2 and not fin2['dis'] and 'Actualizando' not in fin2['txt'], ('al terminar, el botón se restaura', fin2)
+        assert not pg.errs, pg.errs
+    # Con movimiento reducido: sin transiciones en los botones y el spinner no gira,
+    # pero el estado ocupado se sigue viendo (deshabilitado y con su texto)
+    with abrir(prefs={'motion': 'reduce'}, rutas={'/hoy': hoy_lento}) as pg:
+        pg.wait_for_selector('.refresh-btn', timeout=8000)
+        td = pg.evaluate("getComputedStyle(document.querySelector('.refresh-btn')).transitionDuration")
+        assert td in ('0s', '0s, 0s, 0s'), ('sin transiciones con reduced-motion', td)
+        pg.evaluate(REC)
+        pg.click('.refresh-btn')
+        pg.wait_for_timeout(4000)
+        ev = pg.evaluate("window.__ev")
+        ocupados = [e for e in ev if e and e['dis'] and e['spin'] and 'Actualizando…' in e['txt']]
+        assert ocupados, ('con reduced-motion el botón también se marca ocupado', ev[:8])
+        assert all(e['anim'] == 'none' for e in ocupados), ('el spinner no debe girar con reduced-motion', ocupados[:2])
+        assert not pg.errs, pg.errs
+
 if __name__ == '__main__':
     fallos = 0
     for n in (sys.argv[1:] or CHECKS):

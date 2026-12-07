@@ -91,7 +91,7 @@ def abrir(w=390, h=844, prefs=None, rutas=None, empty_chat=False, lento=None):
     prefs = prefs or {}; rutas = rutas or {}
     with sync_playwright() as p:
         b=p.chromium.launch(args=['--autoplay-policy=no-user-gesture-required'])
-        ctx=b.new_context(viewport={'width':w,'height':h}, device_scale_factor=2, color_scheme=prefs.get('scheme','dark'), is_mobile=(w<600), has_touch=(w<600))
+        ctx=b.new_context(viewport={'width':w,'height':h}, device_scale_factor=2, color_scheme=prefs.get('scheme','dark'), reduced_motion=prefs.get('motion','no-preference'), is_mobile=(w<600), has_touch=(w<600))
         pg=ctx.new_page()
         pg.errs=[]
         pg.on('pageerror', lambda e: pg.errs.append(str(e)))
