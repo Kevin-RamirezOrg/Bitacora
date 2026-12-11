@@ -1,6 +1,6 @@
 """Comprobaciones de la web con todo simulado.  Uso: python3 tests/web_checks.py [nombre ...]"""
 import sys, json, time
-from web import abrir, ndjson, ROUTES, now, d
+from web import abrir, ndjson, ROUTES, now, d, BASE
 
 CHECKS = {}
 def check(f): CHECKS[f.__name__] = f; return f
@@ -474,6 +474,69 @@ def subir_archivo(pg_):
         pg.click('.sheet-f .btn.danger'); pg.wait_for_timeout(800)
         assert not pg.evaluate("Object.values(window.__items || {}).some(v => v && v.format === 'archivo')"), 'la ficha debe desaparecer'
         assert pg.evaluate("Object.keys(window.__filedata || {}).length") == 0, 'todos los pedazos deben borrarse'
+        assert not pg.errs, pg.errs
+
+@check
+def compartir_enlace(pg_):
+    # Compartir 🔗 (10 dic): alias «void» y 5 min por defecto, colisión automática a void2,
+    # QR en la hoja, revocación, y página pública (404.html) con vista previa y descarga sin PIN.
+    import os, tempfile
+    contenido = 'Hola desde el enlace compartido\nsegunda línea\n'.encode()
+    ruta = os.path.join(tempfile.gettempdir(), 'compartido.txt')
+    open(ruta, 'wb').write(contenido)
+    with abrir() as pg:
+        pg.click('.tab[data-view="files"]'); pg.wait_for_timeout(300)
+        pg.click('.fab'); pg.wait_for_timeout(400)
+        with pg.expect_file_chooser() as fc: pg.click('text=Subir archivo')
+        fc.value.set_files(ruta)
+        for _ in range(40):
+            pg.wait_for_timeout(300)
+            if pg.evaluate("Object.values(window.__items || {}).some(v => v && v.format === 'archivo')"): break
+        pg.wait_for_timeout(600)
+        # Primer enlace: alias y duración por defecto
+        pg.click('[aria-label="Opciones de compartido.txt"]'); pg.wait_for_timeout(400)
+        assert 'Compartir 🔗' in pg.inner_text('.sheet')
+        pg.click('.sheet >> text=Compartir 🔗'); pg.wait_for_timeout(400)
+        assert pg.input_value('#shareAlias') == 'void'
+        assert pg.get_attribute('.share-durs .fmt[data-d="5m"]', 'aria-pressed') == 'true'
+        pg.click('.sheet-f .btn.primary'); pg.wait_for_timeout(900)
+        hoja = pg.inner_text('.sheet')
+        assert '/void' in hoja and 'Vence en' in hoja, hoja
+        assert pg.locator('.share-qr svg').count() == 1, 'debe mostrar el QR del enlace'
+        share = pg.evaluate("window.__shares['void']")
+        assert share and share['name'] == 'compartido.txt', share
+        restante = share['expiresMs'] - int(time.time() * 1000)
+        assert 4 * 60000 < restante <= 5 * 60000, restante
+        assert pg.evaluate("Object.keys(window.__shareChunks).filter(k => k.startsWith('void/')).length") == share['chunks']
+        pg.click('.sheet >> text=Cerrar'); pg.wait_for_timeout(400)
+        # Segundo enlace con el mismo alias activo: pasa solo a void2, sin preguntar
+        pg.click('[aria-label="Opciones de compartido.txt"]'); pg.wait_for_timeout(400)
+        pg.click('.sheet >> text=Compartir 🔗'); pg.wait_for_timeout(400)
+        pg.click('.sheet-f .btn.primary'); pg.wait_for_timeout(900)
+        assert '/void2' in pg.inner_text('.sheet'), pg.inner_text('.sheet')
+        assert pg.evaluate("Boolean(window.__shares['void2'])")
+        # Revocar void2 borra su ficha y sus pedazos; void sigue activo
+        pg.click('.sheet >> text=Revocar enlace'); pg.wait_for_timeout(700)
+        assert not pg.evaluate("Boolean(window.__shares['void2'])")
+        assert pg.evaluate("Object.keys(window.__shareChunks).filter(k => k.startsWith('void2/')).length") == 0
+        assert pg.evaluate("Boolean(window.__shares['void'])")
+        # Página pública sin PIN: se siembra el mismo shares y se abre 404.html?a=void
+        semillas = pg.evaluate("JSON.stringify({s: window.__shares, c: window.__shareChunks})")
+        datos = json.loads(semillas)
+        pg.add_init_script("window.__seedShares = %s; window.__seedShareChunks = %s;" % (json.dumps(datos['s']), json.dumps(datos['c'])))
+        # Sin service worker: si no, sirve las librerías reales de su caché y no el Firebase simulado
+        pg.evaluate("navigator.serviceWorker.getRegistrations().then(rs => Promise.all(rs.map(r => r.unregister()))).then(() => caches.keys()).then(ks => Promise.all(ks.map(k => caches.delete(k))))")
+        pg.goto(BASE + '404.html?a=void'); pg.wait_for_timeout(900)
+        assert pg.inner_text('#nombre') == 'compartido.txt'
+        assert 'Hola desde el enlace compartido' in pg.inner_text('#preview')
+        with pg.expect_download(timeout=10000) as dl: pg.click('#descargar')
+        destino = os.path.join(tempfile.gettempdir(), 'compartido-descargado.txt')
+        dl.value.save_as(destino)
+        assert open(destino, 'rb').read() == contenido, 'la descarga pública debe ser idéntica al archivo'
+        # Alias inexistente/vencido: mensaje claro, sin botón de descarga
+        pg.goto(BASE + '404.html?a=noexiste'); pg.wait_for_timeout(700)
+        assert 'Enlace no disponible' in pg.inner_text('body')
+        assert pg.locator('#descargar').count() == 0
         assert not pg.errs, pg.errs
 
 @check

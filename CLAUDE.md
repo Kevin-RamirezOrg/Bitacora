@@ -4,7 +4,7 @@ Web personal de notas y organización de estudio de Kevin, estudiante universita
 
 > Este repositorio es público: no agregues aquí secretos, claves ni datos personales que no sean necesarios para el proyecto.
 
-Este archivo es el contexto completo del proyecto; cualquier asistente (Claude, Gemini u otro) debe leerlo antes de continuar. Última actualización: **10 dic 2026** (icono de descarga en las filas de archivo: ver «Icono de descarga» en Estado actual).
+Este archivo es el contexto completo del proyecto; cualquier asistente (Claude, Gemini u otro) debe leerlo antes de continuar. Última actualización: **10 dic 2026** (compartir archivos con enlace temporal: ver «Compartir 🔗» en Estado actual).
 
 ## Cómo trabajar con Kevin
 
@@ -32,6 +32,7 @@ Este archivo es el contexto completo del proyecto; cualquier asistente (Claude, 
 - App instalable (PWA) y dictado por voz.
 
 ### Publicado pero aún sin probar por Kevin con datos reales
+- **Compartir 🔗 con enlace temporal** (10 dic, pedido de Kevin para teclear el enlace en una PC y descargar rápido sin PIN): en el menú ⋯ de un archivo subido (solo el dueño) aparece «Compartir 🔗»; la hoja trae alias **«void»** y duración **5 min** por defecto, editables ahí mismo (alias de 1-32 letras/números/`-`/`_`, con mayúsculas si quiere, o algo tan simple como «1»; duración 5 min / 1 hora / 1 día / Siempre / Personalizado hasta 365 días). Si el alias ya está activo pasa solo al siguiente número (**void2, void3…**, sin preguntar); si venció, se borra la copia y se reutiliza. Ruta A elegida por Kevin: al crear se **copian los pedazos** a `shares/<alias>/chunks` y la ficha va al final en `shares/<alias>`; la página pública es **`404.html`** (GitHub Pages lo sirve en `ellenkev.me/<alias>`), lee sin sesión, reconstruye el archivo y muestra vista previa (PDF/foto/texto/audio/vídeo; HTML y demás solo descarga) + botón Descargar, con cuenta regresiva y corte al vencer. La hoja de resultado muestra el enlace, QR (`lib/qrcode.js` 1.4.4, carga diferida), Copiar, Compartir del sistema y **Revocar** (borra ficha y pedazos). La copia ocupa espacio extra mientras vive (la tarjeta de Almacenamiento lo suma vía `SHARE_BYTES`); al abrir Bitácora como dueño se borran los enlaces vencidos (`shareCleanup`). El service worker **no** sirve la copia de la app en rutas `/<alias>`. ⚠️ **Falta que Kevin pegue las reglas nuevas con `shares`** (bloque completo en la sección Firebase); sin eso, crear el enlace muestra el aviso de reglas. Comprobación `compartir_enlace` en `tests/web_checks.py` (defectos void/5 min, colisión a void2, QR, revocación y página pública con descarga exacta).
 - **Icono de descarga en archivos** (10 dic, pedido de Kevin con captura de Recientes): las filas de **archivo subido** (`format:'archivo'`, en Recientes de Inicio, Archivos y Buscar, que comparten `fileRow`) llevan un botón de descarga de 44 px a la derecha, antes del menú ⋯, que descarga directo con `fileDownload` sin abrir la fila ni el menú. Las notas no llevan el icono (su descarga sigue en el menú ⋯). Comprobación `subir_archivo` ampliada: descargar desde el icono devuelve el contenido exacto.
 - **Efectos de botón** (7 dic, aprobados por Kevin desde la lista de prismic.io/blog/css-button-animations, adaptados al tacto: nada de glitch/neón/3D): tres efectos sobre los tokens de siempre, sin colores nuevos. **1) Presionable**: `.btn`, `.fab`, `.send` (Enviar de Kell) y `.refresh-btn` tienen transición de 150 ms (solo `transform`/`box-shadow`/`background-color`) y en `:active` bajan 1,5 px con la sombra acortada (el FAB) y el fondo oscurecido con `color-mix` sobre el token (87 % en primario/peligro, `--surface-2`→88 % en secundario); en escritorio (`hover:hover` y `pointer:fine`) hay un `:hover` de la misma familia, más suave, que nunca es requisito. No se aplica a filas de lista (`.act` ya tiene su propio `:active` de fondo), pestañas de navegación ni enlaces. **2) Éxito con ✓**: el helper `btnOk(btn, texto)` pinta el botón con `--ok` y texto `--on-accent` (clase `.is-ok`) durante 600 ms (`BTN_OK_MS`) y restaura su contenido; se usa al crear la nota desde «Nueva nota» («✓ Creada», esperado antes de cerrar la hoja y abrir el editor), al terminar de generar el PDF («✓ PDF creado», antes de cerrar) y al completarse una subida de archivo (esa hoja no tiene botón principal durante la subida: el «✓ Archivo subido» va en su línea de estado `#upEtapa.ok-done`, en `--ok`, con la misma pausa de 600 ms antes de cerrar). **3) Carga dentro del botón**: `btnBusy(btn, on, {text, spinner})` deshabilita el botón (`aria-busy`, clase `.is-busy`) y le pone el spinner CSS `.spin` (solo anima `transform`); `btnBusyFor(btn, promesa, opts)` lo restaura al resolverse la promesa. Aplicado en «Actualizar» de Inicio y Panel (spinner + «Actualizando…» mientras `hoyLoad` refresca; si la vista se repinta, el botón nuevo nace deshabilitado con ese texto mientras `HOY.loading`) y en «Crear PDF» (ocupado **sin spinner ni cambio de texto**, porque la hoja ya muestra el progreso por fotos en su línea de estado; `pdfSheet` lo marca en cada repintado mientras `PDFT.creando`). **Movimiento reducido**: con `@media (prefers-reduced-motion: reduce)` se apagan las transiciones del paquete, el hundimiento y el giro del spinner; los estados se siguen viendo por texto, color y botón deshabilitado. Nada anima en reposo. Comprobación `botones_efectos` en `tests/web_checks.py`.
 - **Rediseño visual** (3 dic, aprobado por Kevin desde las maquetas de `~/workspace/bitacora-diseno`): evolución sobre los mismos tokens, sin tocar datos ni lógica. **Inicio**: Urgente pasa a ser la primera sección y **Almacenamiento baja a una tira compacta después de Urgente** (`storageSection`/`storageCalc`; esto **reemplaza** la decisión del 29 nov de ponerlo encima de Urgente); la tira muestra icono, «X de 1 GiB · quedan unos Y» y una barra fina de 6 px, y el detalle con la explicación de la estimación se abre en una hoja al tocarla (`storageDetail`). **Urgente**: pastillas cortas (`dueBadge(t, true)`: «hace 25 d» / «en 6 d») con fondo `--danger-soft` si está atrasado o es hoy/mañana y `--warn-soft` si es próximo (token nuevo en las paletas), título a dos líneas completas junto a la pastilla (`.urg-top`) y materia debajo a ancho completo; la fila más atrasada lleva una barra lateral `--danger` (`.urg.hot`). **Panel**: clases como subtarjetas uniformes `--surface-2` (la siguiente y la en curso con `--accent-soft` + borde de acento; la pastilla sólida «Siguiente» va junto al título, una sola vez, y el subtítulo de la tarjeta ahora es «N clases · la última termina a las HH:MM», sin duplicar el dato); gráfico de carga con línea base `--line-strong`, etiqueta «N entregas» sobre cada barra de día pesado (`.load-val`) y resumen de picos con chip de fecha (`.datechip`); **«Actualizar» es un botón pastilla** con icono (`.refresh-btn`, en Inicio y Panel). **Global**: `.scroll` reserva `padding-bottom:44px` para que el botón central de Kell nunca tape el final del contenido; el FAB de Archivos es circular de 56 px, con la misma forma y sombra que el botón de Kell. **Archivos**: la raíz usa el mismo campo píldora de búsqueda que Inicio («Buscar en Archivos») y la pastilla de cada carpeta se tiñe con su color (`color-mix` al 14 % en `folderRow`). **Hojas**: todas llevan asa de arrastre (`.sheet-handle` en `openSheet`); el formato elegido en «Nueva nota» (y en la calidad de Imagen a PDF) se marca con fondo `--accent-soft` + ✓ (`.fmt[aria-pressed="true"]::after`). **Editor**: el H1 del contenido baja a 24 px para no competir con el título de la nota (27 px). **Ajustes**: filas con pastilla de icono uniforme (`.set-ic` y los SVG directos con fondo `--surface-2`) y títulos/subtítulos sin truncar. **Kell**: las acciones bajo cada respuesta se agrupan en una pastilla `--surface-2`, los botones de voz/micrófono del compositor bajan su borde a `--line` (el único relleno sigue siendo Enviar) y el encabezado tiene un solo titular: el título del chat, con «Kell» de subtítulo.
@@ -70,7 +71,7 @@ Este archivo es el contexto completo del proyecto; cualquier asistente (Claude, 
 
 ### Web (`index.html`, archivo único: HTML + CSS + JS sin build)
 - GitHub Pages desde `main`, raíz. Dominio **ellenkev.me** (`CNAME`). `_config.yml` excluye `CLAUDE.md`, `worker/`, `README.md`, `tests/` y `lib/LEEME.md`.
-- Librerías **alojadas en `lib/`** con la versión en la URL (`?v=`): Firebase compat 10.12.2, marked 12.0.2, DOMPurify 3.1.6, highlight.js 11.9.0 (esta se carga solo al abrir código). `jspdf.umd.min.js` 2.5.2 se carga solo al usar **Imagen a PDF**. Para actualizar una: reemplazar el archivo, cambiar `?v=` en `index.html` y en `sw.js` (ver `lib/LEEME.md`). Fuentes: Lora (títulos), Figtree (texto), JetBrains Mono (código).
+- Librerías **alojadas en `lib/`** con la versión en la URL (`?v=`): Firebase compat 10.12.2, marked 12.0.2, DOMPurify 3.1.6, highlight.js 11.9.0 (esta se carga solo al abrir código). `jspdf.umd.min.js` 2.5.2 se carga solo al usar **Imagen a PDF** y `qrcode.js` 1.4.4 solo al crear un enlace compartido. Para actualizar una: reemplazar el archivo, cambiar `?v=` en `index.html` y en `sw.js` (ver `lib/LEEME.md`). Fuentes: Lora (títulos), Figtree (texto), JetBrains Mono (código).
 - **PWA**: `manifest.webmanifest` (standalone, colores Pizarra, accesos directos `?v=assistant` y `?v=panel`), íconos en `icons/` (192, 512, maskable, apple-touch, favicon; "B" con subrayado de tiza) y `sw.js` (caché `bitacora-v2`): la página va red primero y, sin red o tras 4 s, la última copia buena; `lib/`, íconos y fuentes se sirven de la copia guardada. Las notas sin conexión las maneja la persistencia de Firestore (solo con "Recordar en este dispositivo"; se borra al bloquear). Verificado sin errores con `Page.getInstallabilityErrors`.
 - Dictado global (`DICT`): un solo dictado que sigue activo al navegar dentro de Bitácora hasta que Kevin toca el micrófono o **Detener**; escribe en el borrador del chat o en la nota donde empezó (si la nota está cerrada, agrega las frases al final cada ~4 s con `Store.patch`). Barra "Dictando en …" con Ir y Detener sobre la navegación (flotante en escritorio). En Android usa `continuous=false` y reinicia la sesión tras cada frase (en modo continuo Chrome repetía frases) y además descarta repeticiones. Se pausa si la página se oculta y sigue al volver; con la pantalla apagada no funciona (límite de Chrome).
 - Navegación: barra inferior **Inicio · Archivos · Kell · Panel · Ajustes** (Kell es el botón central destacado, ícono `ICON.asistente`: ocho pétalos, `icono-petalos`); la barra lleva `position:relative; z-index:6` para que el círculo que sobresale quede por encima del contenido; en ≥900 px es riel lateral. `history.pushState` para que funcione el botón atrás de Android. **Deslizar a los lados** cambia de sección en ese orden (`TAB_ORDER`, `goTab`); no actúa en el editor, con una hoja abierta, sobre campos de texto ni sobre zonas con desplazamiento horizontal, y deja libres los 24 px de cada borde para el gesto atrás del sistema.
@@ -82,27 +83,13 @@ Este archivo es el contexto completo del proyecto; cualquier asistente (Claude, 
 - Editor: pantalla completa, barra de formato abajo sobre el teclado. En texto enriquecido y Markdown, el primer botón es el **micrófono** (escribe donde está el cursor y muestra lo parcial en una franja).
 
 ### Firebase (proyecto `bitacora-c20b4`, plan Spark gratuito, sin tarjeta)
-- Firestore `us-east1`: colección `items` (carpetas, notas, portapapeles y fichas de archivos subidos), colección `filedata` (pedazos base64 de los archivos subidos; **pendiente de que Kevin publique sus reglas**, ver abajo) y documento `config/access` (modo de acceso).
+- Firestore `us-east1`: colección `items` (carpetas, notas, portapapeles y fichas de archivos subidos), colección `filedata` (pedazos base64 de los archivos subidos; reglas publicadas por Kevin el 2 dic), colección `shares` (copias temporales de enlaces compartidos, con subcolección `chunks`; **pendiente de que Kevin publique sus reglas**, ver abajo) y documento `config/access` (modo de acceso).
 - Authentication correo/contraseña. Un solo dueño: UID `mOlFltUhUNQrTTxtIWuCFJzMCFI3`, correo identificador `matiaschushig23@gmail.com` (cambiado como administrador vía `accounts:update`; el UID no cambió). La contraseña es el **PIN**; la app solo pide el PIN.
 - La config web de Firebase está en `index.html` y es pública por diseño; la seguridad la dan las reglas.
 
-Reglas publicadas:
-```
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    function esDueno() { return request.auth != null && request.auth.uid == 'mOlFltUhUNQrTTxtIWuCFJzMCFI3'; }
-    function modo() { return get(/databases/$(database)/documents/config/access).data.mode; }
-    match /config/access { allow read: if true; allow write: if esDueno(); }
-    match /items/{id} {
-      allow read:  if esDueno() || modo() in ['read', 'open'];
-      allow write: if esDueno() || modo() == 'open';
-    }
-  }
-}
-```
+Reglas publicadas (con `filedata`, pegadas por Kevin el 2 dic): el bloque de abajo sin el `match /shares`.
 
-Reglas que Kevin debe publicar para `filedata` (bloque completo, listo para pegar en Firestore → Reglas; agrega el `match /filedata` con el mismo criterio que `items` en lectura y escritura solo del dueño, porque los pedazos son el contenido íntegro de sus archivos):
+Reglas que Kevin debe publicar para `shares` (bloque completo, listo para pegar en Firestore → Reglas; agrega el `match /shares`: cualquiera puede **leer un enlace concreto** (`get`, nunca `list`) solo mientras no venza, y solo el dueño escribe/borra; así el alias es la llave y no se pueden enumerar los enlaces):
 ```
 rules_version = '2';
 service cloud.firestore {
@@ -118,6 +105,21 @@ service cloud.firestore {
       allow read:  if esDueno() || modo() in ['read', 'open'];
       allow write: if esDueno();
     }
+    function enlaceVigente(datos) { return datos.expiresAt == null || datos.expiresAt > request.time; }
+    function padreVigente(alias) {
+      return exists(/databases/$(database)/documents/shares/$(alias))
+        && enlaceVigente(get(/databases/$(database)/documents/shares/$(alias)).data);
+    }
+    match /shares/{alias} {
+      allow get:  if esDueno() || enlaceVigente(resource.data);
+      allow list: if esDueno();
+      allow write: if esDueno();
+      match /chunks/{idx} {
+        allow get:  if esDueno() || padreVigente(alias);
+        allow list: if esDueno();
+        allow write: if esDueno();
+      }
+    }
   }
 }
 ```
@@ -128,6 +130,7 @@ Modelo de datos (`items`):
 - Nota: `{type:'file', name, parent|null, format:'rich'|'md'|'code', lang?, content, created, updated}`; `rich` guarda HTML saneado con DOMPurify.
 - Archivo subido (ficha): `{type:'file', name (con extensión), parent|null, format:'archivo', ext, mime, size (bytes originales), chunks (nº de pedazos), storedBytes (largo total del base64), created, updated}`. El contenido no va en `items`: va partido en la colección `filedata`, documentos con id determinista `<fileId>_<idx>` y campos `{file, idx, data}` (pedazos de 700.000 caracteres de base64, en orden por `idx`).
 - Imagen a PDF **no guarda nada en `items`**: el PDF se genera en el dispositivo y se descarga; no hay formato `pdf` en el modelo de datos. Firebase Storage se descartó el 29 nov porque exige el plan Blaze (con facturación/tarjeta) y el proyecto es Spark sin tarjeta; y guardar el PDF dentro de Bitácora (p. ej. partido en Firestore) también se descartó por decisión de Kevin ese mismo día: «solo en el dispositivo». Para borrar un PDF se usa el administrador de archivos del teléfono.
+- Enlace compartido: documento `shares/<alias>` → `{fileId, name, ext, mime, size, chunks, storedBytes, created, expiresMs (null = siempre), expiresAt (Timestamp o null; es el que miran las reglas)}`, con los pedazos copiados en `shares/<alias>/chunks/<idx>` → `{idx, data}`. La ficha se escribe al final, tras copiar todos los pedazos; si algo falla se borra la copia parcial.
 - Portapapeles: documento fijo `clipboard` → `{type:'clip', text, history:[{text, at}] (máx. 10), updated}`.
 - `color` es `c0`…`c8` (tokens CSS por tema). Colores del editor como `var(--tc0..5)` y `var(--hc0..4)`.
 

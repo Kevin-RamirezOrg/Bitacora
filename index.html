@@ -301,6 +301,17 @@ input.search-field::placeholder{color:var(--muted)}
 .row-w{font-size:13px;color:var(--muted);white-space:nowrap;padding-right:6px}
 .row .icon-btn{color:var(--ink-2)}
 .row .row-dl{margin:0 -10px 0 -6px}
+.alias-row{display:flex;align-items:center;gap:2px}
+.alias-row .alias-pre{font-size:16px;color:var(--muted);white-space:nowrap}
+.alias-row .input{flex:1;min-width:0}
+.share-durs{grid-template-columns:repeat(3,1fr)}
+.share-custom{display:flex;gap:10px}
+.share-custom .input{flex:1;min-width:0}
+.share-custom .select{flex:1;min-width:0}
+.share-link{font-family:var(--f-mono,monospace);font-size:20px;font-weight:700;text-align:center;word-break:break-all;margin:6px 0 4px;user-select:all}
+.share-qr{display:flex;justify-content:center;margin:12px 0}
+.share-qr svg{width:180px;height:180px;border-radius:12px}
+.share-acts{display:flex;flex-direction:column;gap:10px;margin-top:14px}
 .chev{color:var(--muted);margin-right:8px}
 .empty{text-align:center;padding:36px 20px;border-radius:var(--r-lg);border:1.5px dashed var(--line-strong)}
 .empty h3{font-family:var(--f-display);font-size:20px;margin:6px 0}
@@ -1085,6 +1096,7 @@ function recompute() {
   if (!lockDismissible) hideLock();
   const key = (S.isOwner ? 'o' : 'g') + S.access;
   if (Store.key !== key) Store.subscribe(key);
+  if (S.isOwner) shareCleanup();
   if (prevW !== S.canWrite && S.view === 'editor') { flushSave(); render(); } else onData();
 }
 const authMsg = e => ({ 'auth/invalid-credential':'PIN incorrecto.', 'auth/wrong-password':'PIN incorrecto.', 'auth/invalid-login-credentials':'PIN incorrecto.',
@@ -1285,6 +1297,7 @@ function storageCalc() {
   const suma = v => { if (typeof v === 'string') used += TE.encode(v).length; else if (Array.isArray(v)) v.forEach(suma); else if (v && typeof v === 'object') Object.values(v).forEach(suma); };
   S.items.forEach(v => { suma(v); used += FS_DOC_EXTRA;
     if (v && v.format === 'archivo') used += (v.storedBytes || 0) + (v.chunks || 0) * FS_DOC_EXTRA; }); // los pedazos viven en filedata: se suman desde la ficha
+  used += SHARE_BYTES; // copias temporales de los enlaces compartidos activos (shares)
   const pct = Math.min(100, used / FS_QUOTA * 100);
   return { used, pct, pctTxt: pct < 0.01 ? 'menos del 0.01 %' : pct.toFixed(2) + ' %', n: files().length };
 }
@@ -3206,6 +3219,153 @@ async function fileDownload(id) {
   } catch (e) { console.error(e); toast('No se pudo descargar: ' + (e.message || e.code || 'error')); }
 }
 
+/* ================= Compartir con enlace =================
+   Ruta A (decisión de Kevin, 10 dic): al crear el enlace se copian los pedazos del archivo a
+   shares/<alias>/chunks y la ficha va al final en shares/<alias>; la página pública (404.html,
+   servida por GitHub Pages en ellenkev.me/<alias>) los lee sin PIN y reconstruye el archivo.
+   Las reglas de Firestore dejan leer un enlace solo con su alias exacto y mientras no venza
+   (sin listar); escribir/borrar es solo del dueño. Alias predeterminado «void», 5 min por
+   defecto; si el alias está activo se prueba void2, void3… sin preguntar. La copia ocupa
+   espacio extra mientras el enlace vive: al vencer se borra al abrir Bitácora como dueño. */
+const sharesCol = fdb.collection('shares');
+let SHARE_BYTES = 0;
+const SHARE_RESERVADOS = new Set(['lib','icons','index','index.html','404','404.html','sw','sw.js','manifest','manifest.webmanifest','favicon.ico','robots.txt','sitemap.xml','api','admin','login','compartir']);
+const shareAliasOk = a => /^[A-Za-z0-9_-]{1,32}$/.test(a) && !SHARE_RESERVADOS.has(a.toLowerCase());
+const shareExpiryMs = d => !d ? null : (d.expiresMs ?? (d.expiresAt && d.expiresAt.toMillis ? d.expiresAt.toMillis() : null));
+async function shareBorrar(alias, chunks) {
+  const total = chunks || 0;
+  for (let i = 0; i < total; i += 400) { const b = fdb.batch();
+    for (let k = i; k < Math.min(total, i + 400); k++) b.delete(sharesCol.doc(alias).collection('chunks').doc(String(k)));
+    await b.commit(); }
+  await sharesCol.doc(alias).delete();
+}
+let shareCleanupDone = false;
+async function shareCleanup() {
+  if (shareCleanupDone || !S.isOwner) return; shareCleanupDone = true;
+  try {
+    const snap = await sharesCol.get();
+    SHARE_BYTES = 0;
+    for (const d of snap.docs) { const exp = shareExpiryMs(d.data());
+      if (exp && exp <= Date.now()) await shareBorrar(d.id, d.data().chunks).catch(() => {});
+      else SHARE_BYTES += (d.data().storedBytes || 0) + (d.data().chunks || 0) * FS_DOC_EXTRA; }
+    if (SHARE_BYTES && S.view === 'home') render();
+  } catch { /* sin reglas nuevas aún: se reintenta en la próxima apertura */ }
+}
+async function shareCrear(id, base, durMs, progreso) {
+  const it = get(id); if (!it || it.format !== 'archivo') throw new Error('archivo no encontrado');
+  let alias = null;
+  for (let n = 1; n <= 999; n++) {
+    const cand = n === 1 ? base : base + n;
+    if (cand.length > 32) throw new Error('alias demasiado largo para numerarlo; acórtalo un poco');
+    const snap = await sharesCol.doc(cand).get();
+    if (!snap.exists) { alias = cand; break; }
+    const exp = shareExpiryMs(snap.data());
+    if (exp && exp <= Date.now()) { await shareBorrar(cand, snap.data().chunks); alias = cand; break; }
+  }
+  if (!alias) throw new Error('hay demasiados enlaces activos con ese alias');
+  const total = it.chunks || 0;
+  try {
+    for (let i = 0; i < total; i += UP_LOTE) {
+      const pedazos = [];
+      for (let k = i; k < Math.min(total, i + UP_LOTE); k++) {
+        const d = await filedataCol.doc(id + '_' + k).get();
+        if (!d.exists) throw new Error('falta el pedazo ' + (k + 1) + ' de ' + total + ': el archivo está incompleto');
+        pedazos.push([k, d.data().data]);
+      }
+      const b = fdb.batch();
+      pedazos.forEach(([k, data]) => b.set(sharesCol.doc(alias).collection('chunks').doc(String(k)), { idx:k, data }));
+      await b.commit();
+      progreso?.('Preparando el enlace… ' + Math.min(total, i + UP_LOTE) + ' de ' + total + ' pedazos');
+    }
+    const expiresMs = durMs == null ? null : Date.now() + durMs;
+    await sharesCol.doc(alias).set({ fileId:id, name:it.name, ext:it.ext || fileExtOf(it.name),
+      mime:it.mime || 'application/octet-stream', size:it.size, chunks:total, storedBytes:it.storedBytes || 0,
+      created:Date.now(), expiresMs,
+      expiresAt: expiresMs ? firebase.firestore.Timestamp.fromMillis(expiresMs) : null });
+    SHARE_BYTES += (it.storedBytes || 0) + total * FS_DOC_EXTRA;
+    return { alias, expiresMs };
+  } catch (e) {
+    await shareBorrar(alias, total).catch(() => {});
+    throw e;
+  }
+}
+let qrP = null;
+const loadQr = () => qrP || (qrP = new Promise((ok, no) => { if (window.qrcode) return ok();
+  const s = document.createElement('script'); s.src = 'lib/qrcode.js?v=1.4.4'; s.onload = () => window.qrcode ? ok() : no(new Error('qrcode')); s.onerror = () => { qrP = null; no(new Error('qrcode')); }; document.head.append(s); }));
+const shareDurTxt = expiresMs => {
+  if (!expiresMs) return 'Sin vencimiento: el enlace seguirá activo hasta que lo revoques.';
+  const s = Math.max(0, Math.round((expiresMs - Date.now()) / 1000));
+  if (s <= 0) return 'El enlace ya venció.';
+  if (s < 3600) return 'Vence en ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' min.';
+  if (s < 86400) return 'Vence en ' + Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min.';
+  return 'Vence el ' + new Date(expiresMs).toLocaleString('es', { day:'numeric', month:'short', hour:'numeric', minute:'2-digit' }) + '.';
+};
+function shareResultSheet(it, alias, expiresMs) {
+  const url = location.origin + '/' + alias;
+  const link = h('p',{class:'share-link',text:url.replace(/^https?:\/\//, '')});
+  const vence = h('p',{class:'sheet-p',style:{textAlign:'center'},text:shareDurTxt(expiresMs)});
+  const qrBox = h('div',{class:'share-qr','aria-label':'Código QR del enlace'});
+  loadQr().then(() => { const qr = window.qrcode(0, 'M'); qr.addData(url); qr.make();
+    qrBox.innerHTML = qr.createSvgTag({ cellSize:5, margin:10, scalable:true }); }).catch(() => { qrBox.remove(); });
+  let tick = null;
+  if (expiresMs) tick = setInterval(() => { if (!document.body.contains(vence)) { clearInterval(tick); return; } vence.textContent = shareDurTxt(expiresMs); }, 1000);
+  const acts = h('div',{class:'share-acts'},
+    h('button',{class:'btn primary',onclick:()=>copyText(url),html:ICON.copy+' Copiar enlace'}),
+    navigator.share ? h('button',{class:'btn secondary',text:'Compartir…',onclick:()=>navigator.share({ title:it.name, url }).catch(() => {})}) : null,
+    h('button',{class:'btn secondary',text:'Revocar enlace',onclick:async e => {
+      e.currentTarget.disabled = true;
+      try { await shareBorrar(alias, it.chunks); SHARE_BYTES = Math.max(0, SHARE_BYTES - ((it.storedBytes || 0) + (it.chunks || 0) * FS_DOC_EXTRA)); toast('Enlace revocado'); closeSheet(); }
+      catch { e.currentTarget.disabled = false; toast('No se pudo revocar. Inténtalo de nuevo.'); } }}),
+    h('button',{class:'btn secondary',text:'Cerrar',onclick:()=>closeSheet()}));
+  openSheet({ title:'Compartir 🔗', cancel:'Cerrar',
+    body:[h('p',{class:'sheet-p'}, h('b',{text:it.name}), ' · ' + fmtSize(it.size)), link, vence, qrBox,
+      h('p',{class:'sheet-p',text:'Cualquiera con este enlace puede ver y descargar el archivo, sin PIN, mientras esté activo.'}), acts] });
+}
+function shareSheet(id) {
+  const it = get(id); if (!it || it.format !== 'archivo' || !S.isOwner) return;
+  const alias = h('input',{class:'input',id:'shareAlias',value:'void',autocomplete:'off',autocapitalize:'none',spellcheck:'false','aria-label':'Alias del enlace'});
+  let dur = '5m';
+  const durs = h('div',{class:'fmts share-durs'});
+  const customRow = h('div',{class:'share-custom',hidden:true});
+  const customN = h('input',{class:'input',type:'number',min:'1',value:'30','aria-label':'Cantidad de tiempo'});
+  const customU = h('select',{class:'select','aria-label':'Unidad de tiempo'},
+    h('option',{value:'60000'},'minutos'), h('option',{value:'3600000'},'horas'), h('option',{value:'86400000'},'días'));
+  customRow.append(customN, customU);
+  const paint = () => { durs.querySelectorAll('.fmt').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.d === dur))); customRow.hidden = dur !== 'custom'; };
+  [['5m','5 min'],['1h','1 hora'],['1d','1 día'],['siempre','Siempre'],['custom','Personalizado']].forEach(([d, l]) =>
+    durs.append(h('button',{class:'fmt',type:'button','data-d':d,onclick:()=>{ dur = d; paint(); }}, l)));
+  paint();
+  const err = h('div',{class:'form-err',role:'alert'});
+  const estado = h('p',{class:'sheet-p',role:'status',hidden:true});
+  openSheet({ title:'Compartir 🔗', confirm:'Crear enlace',
+    body:[h('p',{class:'sheet-p'}, h('b',{text:it.name}), ' · ' + fmtSize(it.size)),
+      h('div',{class:'field'}, h('label',{for:'shareAlias',text:'Enlace'}),
+        h('div',{class:'alias-row'}, h('span',{class:'alias-pre',text:'ellenkev.me/'}), alias),
+        h('small',{text:'Si ese alias ya está activo, se usa el siguiente número: void2, void3…'})),
+      h('div',{class:'field'}, h('label',{text:'Duración'}), durs, customRow),
+      estado, err],
+    onConfirm: async () => {
+      const base = alias.value.trim();
+      if (!shareAliasOk(base)) { err.textContent = 'Alias no válido: usa de 1 a 32 letras, números, - o _, y evita nombres de la app (lib, icons, index…).'; return false; }
+      let durMs = { '5m':5*60000, '1h':3600000, '1d':86400000, 'siempre':null }[dur];
+      if (dur === 'custom') { const n = Number(customN.value);
+        if (!Number.isFinite(n) || n < 1) { err.textContent = 'Escribe una cantidad de tiempo válida.'; return false; }
+        durMs = Math.round(n * Number(customU.value));
+        if (durMs > 365 * 86400000) { err.textContent = 'El máximo personalizado es 365 días; para más, usa «Siempre».'; return false; } }
+      err.textContent = ''; estado.hidden = false; estado.textContent = 'Preparando el enlace…';
+      try {
+        const r = await shareCrear(id, base, durMs, t => { estado.textContent = t; });
+        shareResultSheet(it, r.alias, r.expiresMs);
+      } catch (e) {
+        console.error(e); estado.hidden = true;
+        err.textContent = e && e.code === 'permission-denied'
+          ? 'Firestore rechazó el enlace: falta publicar las reglas de la colección «shares» en Firebase Console (Firestore → Reglas). Pega las reglas nuevas de CLAUDE.md y vuelve a intentarlo.'
+          : 'No se pudo crear el enlace: ' + ((e && (e.code || e.message)) || 'error') + '.';
+      }
+      return false;
+    } });
+}
+
 /* ================= Imagen a PDF =================
    El PDF se arma en el propio dispositivo (Canvas + jsPDF) y se descarga: no se guarda nada en
    Bitácora ni en la nube (decisión de Kevin, 29 nov: solo en el dispositivo). Para borrarlo basta
@@ -3572,7 +3732,8 @@ function itemSheet(id) {
   const it = get(id); if (!it) return;
   const L = h('div',{class:'acts-list'});
   if (it.type==='folder') L.append(act('plus','Nueva nota aquí',()=>createSheet(id)), act('folder','Nueva subcarpeta',()=>folderSheet(id)), h('div',{class:'act-sep'}));
-  else if (it.format==='archivo') L.append(act('doc','Abrir',()=>{ closeSheet(); fileOpen(id); }), act('download','Descargar',()=>{ closeSheet(); fileDownload(id); }));
+  else if (it.format==='archivo') { L.append(act('doc','Abrir',()=>{ closeSheet(); fileOpen(id); }), act('download','Descargar',()=>{ closeSheet(); fileDownload(id); }));
+    if (S.isOwner) L.append(act('link','Compartir 🔗',()=>shareSheet(id))); }
   else L.append(act('copy','Copiar contenido',()=>{ closeSheet(); copyText(plainOf(it)); }), act('download','Descargar archivo',()=>{ closeSheet(); fileExport(id); }));
   L.append(act('edit','Renombrar',()=>renameSheet(id)), act('palette','Cambiar color',()=>colorSheet(id)), act('move','Mover a…',()=>moveSheet(id)));
   if (it.type==='file' && it.format!=='archivo') { L.append(act('dup','Duplicar',()=>{ closeSheet(); duplicate(id); }));

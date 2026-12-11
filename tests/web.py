@@ -44,10 +44,20 @@ window.firebase = (function(){
   const colFD = { doc(id){ return { _set: async(d)=>{ window.__filedata[id]=d; }, _del: async()=>{ delete window.__filedata[id]; },
       set: async(d)=>{ window.__filedata[id]=d; }, get: async()=>({ exists: Object.prototype.hasOwnProperty.call(window.__filedata, id), data:()=>window.__filedata[id] }), delete: async()=>{ delete window.__filedata[id]; } }; },
     where(f,op,v){ return { get: async()=>{ const docs = Object.entries(window.__filedata).filter(([,dd])=>dd[f]===v).map(([id,dd])=>({ id, data:()=>dd })); return { docs, empty: !docs.length }; } }; } };
+  window.__shares = window.__seedShares || {}; window.__shareChunks = window.__seedShareChunks || {};
+  const colShares = { get: async()=>({ docs:Object.entries(window.__shares).map(([id,d])=>({ id, data:()=>d })) }),
+    doc(alias){ return { _set: async(d)=>{ window.__shares[alias]=d; }, _del: async()=>{ delete window.__shares[alias]; },
+      set: async(d)=>{ window.__shares[alias]=d; }, delete: async()=>{ delete window.__shares[alias]; },
+      get: async()=>({ exists: Object.prototype.hasOwnProperty.call(window.__shares, alias), data:()=>window.__shares[alias] }),
+      collection(){ return { doc(idx){ const k = alias + '/' + idx; return { _set: async(d)=>{ window.__shareChunks[k]=d; }, _del: async()=>{ delete window.__shareChunks[k]; },
+        set: async(d)=>{ window.__shareChunks[k]=d; }, delete: async()=>{ delete window.__shareChunks[k]; },
+        get: async()=>({ exists: Object.prototype.hasOwnProperty.call(window.__shareChunks, k), data:()=>window.__shareChunks[k] }) }; } }; } }; } };
   const fs = { settings(){}, enablePersistence: async()=>{ window.__persist = true; }, terminate: async()=>{ window.__terminado = true; }, clearPersistence: async()=>{ sessionStorage.setItem('copiaBorrada','1'); },
-    collection(name){ return name === 'filedata' ? colFD : col; }, doc(){ return { onSnapshot(cb){ setTimeout(()=>cb({ exists:true, data:()=>({mode:'private'}) }),5); return ()=>{}; }, set: async()=>{} }; },
+    collection(name){ return name === 'filedata' ? colFD : name === 'shares' ? colShares : col; }, doc(){ return { onSnapshot(cb){ setTimeout(()=>cb({ exists:true, data:()=>({mode:'private'}) }),5); return ()=>{}; }, set: async()=>{} }; },
     batch(){ const ops=[]; return { set(ref,dd){ ops.push(()=>ref._set(dd)); }, delete(ref){ ops.push(()=>ref._del()); }, commit: async()=>{ for (const op of ops) await op(); } }; } };
-  return { initializeApp(){}, firestore: () => fs, auth };
+  const firestore = () => fs;
+  firestore.Timestamp = { fromMillis: ms => ({ toMillis:()=>ms, __ms:ms }) };
+  return { initializeApp(){}, firestore, auth };
 })();
 """ % json.dumps(items)
 hoy='2026-11-10'

@@ -5,7 +5,7 @@
 // Las notas no pasan por aquí: su copia sin conexión la maneja Firestore dentro de la página.
 const CACHE = 'bitacora-v2';
 const LIBS = ['firebase-app-compat.js?v=10.12.2', 'firebase-auth-compat.js?v=10.12.2', 'firebase-firestore-compat.js?v=10.12.2',
-  'marked.min.js?v=12.0.2', 'purify.min.js?v=3.1.6', 'highlight.min.js?v=11.9.0', 'jspdf.umd.min.js?v=2.5.2'].map((f) => '/lib/' + f);
+  'marked.min.js?v=12.0.2', 'purify.min.js?v=3.1.6', 'highlight.min.js?v=11.9.0', 'jspdf.umd.min.js?v=2.5.2', 'qrcode.js?v=1.4.4'].map((f) => '/lib/' + f);
 const FIJOS = [...LIBS, '/manifest.webmanifest', '/icons/icon-192.png', '/icons/favicon-32.png'];
 const ESPERA_PAGINA_MS = 4000;
 
@@ -25,7 +25,10 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // La página (cualquier navegación dentro del sitio se guarda como "/").
+  // Enlaces compartidos (ellenkev.me/<alias>): los sirve 404.html desde la red; nunca la copia de la app.
+  if (req.mode === 'navigate' && url.origin === location.origin && url.pathname !== '/' && url.pathname !== '/index.html') return;
+
+  // La página (la navegación a la raíz se guarda como "/").
   if (req.mode === 'navigate' && url.origin === location.origin) {
     e.respondWith((async () => {
       const copia = await caches.match('/');
