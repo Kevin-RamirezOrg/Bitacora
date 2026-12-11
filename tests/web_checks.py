@@ -462,6 +462,11 @@ def subir_archivo(pg_):
         destino2 = os.path.join(tempfile.gettempdir(), 'archivo-descargado-menu.bin')
         dl2.value.save_as(destino2)
         assert open(destino2, 'rb').read() == datos, 'la descarga desde el menú debe ser idéntica al archivo subido'
+        # El icono de descarga a la derecha de la fila descarga directo, sin abrir el menú ni la fila
+        with pg.expect_download(timeout=20000) as dl3: pg.click('[aria-label="Descargar archivo-prueba.bin"]')
+        destino3 = os.path.join(tempfile.gettempdir(), 'archivo-descargado-icono.bin')
+        dl3.value.save_as(destino3)
+        assert open(destino3, 'rb').read() == datos, 'la descarga desde el icono de la fila debe ser idéntica al archivo subido'
         pg.wait_for_timeout(400)
         pg.click('[aria-label="Opciones de archivo-prueba.bin"]'); pg.wait_for_timeout(400)
         # Eliminarlo borra la ficha y todos los pedazos

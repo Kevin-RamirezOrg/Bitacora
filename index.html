@@ -300,6 +300,7 @@ input.search-field::placeholder{color:var(--muted)}
 .row-t span{display:block;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row-w{font-size:13px;color:var(--muted);white-space:nowrap;padding-right:6px}
 .row .icon-btn{color:var(--ink-2)}
+.row .row-dl{margin:0 -10px 0 -6px}
 .chev{color:var(--muted);margin-right:8px}
 .empty{text-align:center;padding:36px 20px;border-radius:var(--r-lg);border:1.5px dashed var(--line-strong)}
 .empty h3{font-family:var(--f-display);font-size:20px;margin:6px 0}
@@ -1259,6 +1260,7 @@ function fileRow(id, it, opts={}) {
     h('span',{class:'row-ic',html:fmtIcon(it),style:{'--fc':colorVar(it.color) || colorVar(get(it.parent)?.color) || 'var(--ink-2)'}}),
     h('span',{class:'row-t'}, h('b',{text:it.name}), h('span',{text:sub})),
     h('span',{class:'row-w',text:relTime(it.updated)}));
+  if (it.format==='archivo') row.append(h('button',{class:'icon-btn row-dl','aria-label':'Descargar '+it.name,title:'Descargar',html:ICON.download,onclick:e=>{e.stopPropagation(); fileDownload(id);}}));
   if (S.canWrite && opts.menu !== false) row.append(h('button',{class:'icon-btn','aria-label':'Opciones de '+it.name,html:ICON.dots,onclick:e=>{e.stopPropagation(); itemSheet(id);}}));
   return row;
 }
